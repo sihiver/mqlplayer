@@ -2,6 +2,7 @@ package com.sihiver.mqltv
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
@@ -47,13 +48,17 @@ class PortraitLiveGuideActivity : ComponentActivity() {
 
         ChannelRepository.loadChannels(this)
 
+        // Default: tetap portrait saat user masih di halaman potret.
+        // Hanya fullscreen overlay yang boleh mendorong landscape.
+        applyPortraitGuideOrientation(fullscreenLandscape = false)
+
         setContent {
             MQLTVTheme {
                 PortraitLiveGuideScreen(
                     initialChannelId = channelId,
                     onClose = { finish() },
                     onInlineFullscreenChanged = { landscape ->
-                        // Keep system UI in sync with fullscreen state without forcing orientation.
+                        applyPortraitGuideOrientation(landscape)
                         applyPortraitGuideSystemUi(landscape)
                     },
                 )
@@ -75,8 +80,19 @@ class PortraitLiveGuideActivity : ComponentActivity() {
         }
     }
 
+    private fun applyPortraitGuideOrientation(fullscreenLandscape: Boolean) {
+        requestedOrientation = if (fullscreenLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+            applyPortraitGuideOrientation(fullscreenLandscape = false)
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
