@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -30,10 +31,16 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("../mqltv-release-key.jks")
-            storePassword = "mqltv2024"
-            keyAlias = "mqltv-key"
-            keyPassword = "mqltv2024"
+            val localPropertiesFile = rootProject.file("local.properties")
+            val localProperties = Properties()
+            if (localPropertiesFile.exists()) {
+                localProperties.load(localPropertiesFile.inputStream())
+            }
+
+            storeFile = file(localProperties.getProperty("signing.storeFile", "../mqltv-release-key.jks"))
+            storePassword = localProperties.getProperty("signing.storePassword", "")
+            keyAlias = localProperties.getProperty("signing.keyAlias", "mqltv-key")
+            keyPassword = localProperties.getProperty("signing.keyPassword", "")
         }
     }
 

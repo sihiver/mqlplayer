@@ -11,10 +11,13 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.ui.live.PortraitLiveGuideScreen
 import com.sihiver.mqltv.ui.theme.MQLTVTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Halaman potret (video + panduan) setelah user memilih channel di grid Live — hanya untuk perangkat non-TV.
@@ -46,7 +49,9 @@ class PortraitLiveGuideActivity : ComponentActivity() {
             return
         }
 
-        ChannelRepository.loadChannels(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            ChannelRepository.loadChannels(this@PortraitLiveGuideActivity)
+        }
 
         // Default: tetap portrait saat user masih di halaman potret.
         // Hanya fullscreen overlay yang boleh mendorong landscape.
@@ -71,12 +76,14 @@ class PortraitLiveGuideActivity : ComponentActivity() {
     private fun applyPortraitGuideSystemUi(fullscreenLandscape: Boolean) {
         WindowCompat.setDecorFitsSystemWindows(window, !fullscreenLandscape)
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (fullscreenLandscape) {
-            controller.hide(WindowInsetsCompat.Type.statusBars())
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        } else {
-            controller.show(WindowInsetsCompat.Type.statusBars())
+        controller.apply {
+            if (fullscreenLandscape) {
+                hide(WindowInsetsCompat.Type.statusBars())
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                show(WindowInsetsCompat.Type.statusBars())
+            }
         }
     }
 

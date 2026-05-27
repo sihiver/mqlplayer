@@ -1,0 +1,8 @@
+# Signing configuration for release builds
+# Copy this file to local.properties and fill in your actual values
+# local.properties is in .gitignore and will not be committed
+
+signing.storeFile=../mqltv-release-key.jks
+signing.storePassword=mqltv2024
+signing.keyAlias=mqltv-key
+signing.keyPassword=mqltv2024
