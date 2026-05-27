@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package com.sihiver.mqltv.repository
 
 import android.content.Context
