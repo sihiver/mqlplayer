@@ -36,6 +36,10 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -68,6 +72,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -921,10 +926,6 @@ fun ProfileScreen(
 ) {
     val context = LocalContext.current
     val isTvMode = LocalIsTvMode.current
-    val profileAccent = Color(0xFFFF7F3A)
-    val profileMuted = Color(0xFFD6E3FF)
-    val profileGlass = Color(0x9920437E)
-    val profileButtonGlass = Color(0xCC2A62B8)
 
     val username = AuthRepository.getUsername(context)
     val expiresAtRaw = AuthRepository.getExpiresAtRaw(context)
@@ -932,94 +933,303 @@ fun ProfileScreen(
     val appKey = AuthRepository.getAppKey(context)
 
     val screenPadding = if (isTvMode) 40.dp else 20.dp
-    val cardPadding = if (isTvMode) 28.dp else 18.dp
-    val titleSize = if (isTvMode) 30.sp else 24.sp
+    val cardPadding = if (isTvMode) 32.dp else 18.dp
+    val titleSize = if (isTvMode) 28.sp else 24.sp
+
+    val profileBgBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color(0xFF1E070A), // Dark wine red matching sidebar
+            Color(0xFF070405)  // Dark charcoal/black
+        )
+    )
+
+    // InfoRow Helper inside scope
+    @Composable
+    fun InfoRow(icon: ImageVector, label: String, value: String) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0x0AFFFFFF), RoundedCornerShape(12.dp))
+                .border(1.dp, Color(0x10FFFFFF), RoundedCornerShape(12.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color(0xFFE50914),
+                modifier = Modifier.size(24.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Material3Text(
+                    text = label.uppercase(Locale.getDefault()),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF888888),
+                    letterSpacing = 0.5.sp
+                )
+                Material3Text(
+                    text = value.ifBlank { "-" },
+                    fontSize = if (isTvMode) 16.sp else 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppGlobalBackgroundBrush)
+            .background(profileBgBrush)
             .padding(screenPadding),
         contentAlignment = Alignment.Center,
     ) {
+        val isLandscape = isTvMode || LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
         Material3Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = if (isTvMode) 640.dp else 520.dp),
+                .widthIn(max = if (isTvMode) 960.dp else 480.dp),
             colors = Material3CardDefaults.cardColors(
-                containerColor = profileGlass,
+                containerColor = Color(0xCC181516), // Premium dark glassmorphism
             ),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, Color(0x662A4A86)),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, Color(0x1BFFFFFF)),
             elevation = Material3CardDefaults.cardElevation(defaultElevation = 0.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(cardPadding)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Material3Text(
-                    text = "Profil",
-                    fontSize = titleSize,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-                Material3Text(
-                    text = "Informasi akun aktif",
-                    fontSize = if (isTvMode) 15.sp else 13.sp,
-                    color = profileMuted,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-
-                Material3Text(
-                    text = "Username: ${if (username.isBlank()) "-" else username}",
-                    color = Color.White,
-                    fontSize = if (isTvMode) 17.sp else 14.sp,
-                )
-
-                Material3Text(
-                    text = "Masa aktif: ${if (expiresAtRaw.isBlank()) "-" else expiresAtRaw}",
-                    color = profileMuted,
-                    fontSize = if (isTvMode) 16.sp else 14.sp,
-                )
-
-                Material3Text(
-                    text = "Server: ${if (serverBaseUrl.isBlank()) "-" else serverBaseUrl}",
-                    color = profileMuted,
-                    fontSize = if (isTvMode) 16.sp else 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Material3Text(
-                    text = "AppKey: ${if (appKey.isBlank()) "-" else appKey}",
-                    color = profileMuted,
-                    fontSize = if (isTvMode) 16.sp else 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Material3Button(
-                    onClick = onLogout,
+            if (isLandscape) {
+                // TV & Landscape split-pane Row
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (isTvMode) 56.dp else 48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = Material3ButtonDefaults.buttonColors(
-                        containerColor = profileButtonGlass,
-                        contentColor = Color.White,
-                    ),
-                    border = BorderStroke(1.dp, profileAccent),
+                        .padding(cardPadding),
+                    horizontalArrangement = Arrangement.spacedBy(36.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Material3Text(
-                        text = "Keluar",
-                        fontSize = if (isTvMode) 16.sp else 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                    // Left Pane: Identity and Action
+                    Column(
+                        modifier = Modifier
+                            .weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isTvMode) 90.dp else 76.dp)
+                                .background(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(Color(0xFFE50914), Color(0x00E50914))
+                                    ),
+                                    shape = CircleShape
+                                )
+                                .border(2.dp, Color(0xFFE50914), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountCircle,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(if (isTvMode) 60.dp else 50.dp)
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Material3Text(
+                                text = "Akun MQLTV",
+                                fontSize = titleSize,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                            Material3Text(
+                                text = "Premium Member",
+                                fontSize = if (isTvMode) 14.sp else 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE50914),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        var buttonFocused by remember { mutableStateOf(false) }
+                        val buttonScale by animateFloatAsState(
+                            targetValue = if (buttonFocused) 1.03f else 1.0f,
+                            label = "logoutBtnScale"
+                        )
+
+                        Material3Button(
+                            onClick = onLogout,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isTvMode) 50.dp else 44.dp)
+                                .scale(buttonScale)
+                                .onFocusChanged { buttonFocused = it.isFocused },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = Material3ButtonDefaults.buttonColors(
+                                containerColor = if (buttonFocused) Color(0xFFE50914) else Color(0x12E50914),
+                                contentColor = Color.White,
+                            ),
+                            border = BorderStroke(1.2.dp, if (buttonFocused) Color.White else Color(0x33E50914)),
+                        ) {
+                            Material3Text(
+                                text = "Keluar",
+                                fontSize = if (isTvMode) 16.sp else 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    // Right Pane: Details
+                    Column(
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Material3Text(
+                            text = "Informasi Akun",
+                            fontSize = if (isTvMode) 20.sp else 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+
+                        InfoRow(
+                            icon = Icons.Default.Person,
+                            label = "Username",
+                            value = username
+                        )
+
+                        InfoRow(
+                            icon = Icons.Default.Schedule,
+                            label = "Masa Aktif",
+                            value = expiresAtRaw
+                        )
+
+                        InfoRow(
+                            icon = Icons.Default.Dns,
+                            label = "Server Address",
+                            value = serverBaseUrl
+                        )
+
+                        InfoRow(
+                            icon = Icons.Default.VpnKey,
+                            label = "Token Akses",
+                            value = appKey
+                        )
+                    }
+                }
+            } else {
+                // Mobile & Portrait vertical Column stack
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(cardPadding)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(70.dp)
+                            .background(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0xFFE50914), Color(0x00E50914))
+                                ),
+                                shape = CircleShape
+                            )
+                            .border(2.dp, Color(0xFFE50914), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountCircle,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(46.dp)
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Material3Text(
+                            text = "Akun MQLTV",
+                            fontSize = titleSize,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        Material3Text(
+                            text = "Premium Member",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE50914),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    InfoRow(
+                        icon = Icons.Default.Person,
+                        label = "Username",
+                        value = username
                     )
+
+                    InfoRow(
+                        icon = Icons.Default.Schedule,
+                        label = "Masa Aktif",
+                        value = expiresAtRaw
+                    )
+
+                    InfoRow(
+                        icon = Icons.Default.Dns,
+                        label = "Server Address",
+                        value = serverBaseUrl
+                    )
+
+                    InfoRow(
+                        icon = Icons.Default.VpnKey,
+                        label = "Token Akses",
+                        value = appKey
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    var buttonFocused by remember { mutableStateOf(false) }
+                    val buttonScale by animateFloatAsState(
+                        targetValue = if (buttonFocused) 1.03f else 1.0f,
+                        label = "logoutBtnScale"
+                    )
+
+                    Material3Button(
+                        onClick = onLogout,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .scale(buttonScale)
+                            .onFocusChanged { buttonFocused = it.isFocused },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = Material3ButtonDefaults.buttonColors(
+                            containerColor = if (buttonFocused) Color(0xFFE50914) else Color(0x12E50914),
+                            contentColor = Color.White,
+                        ),
+                        border = BorderStroke(1.2.dp, if (buttonFocused) Color.White else Color(0x33E50914)),
+                    ) {
+                        Material3Text(
+                            text = "Keluar",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
         }
