@@ -544,17 +544,27 @@ class PlayerActivityVLC : ComponentActivity() {
     }
     
     private fun initializePlayer() {
-        try {
-            ChannelRepository.loadChannels(this)
-
-            val settings = readVideoSettings()
-            
-            val ch = ChannelRepository.getChannelById(channelId)
-            if (ch == null) {
-                android.widget.Toast.makeText(this, "Channel not found", android.widget.Toast.LENGTH_SHORT).show()
-                finish()
-                return
+        lifecycleScope.launch {
+            val ch = try {
+                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityVLC, channelId)
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerActivityVLC", "Error fetching stream info", e)
+                null
             }
+            if (ch == null) {
+                runOnUiThread {
+                    android.widget.Toast.makeText(this@PlayerActivityVLC, "Channel tidak ditemukan", android.widget.Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+                return@launch
+            }
+            setupPlayerWithChannel(ch)
+        }
+    }
+
+    private fun setupPlayerWithChannel(ch: Channel) {
+        try {
+            val settings = readVideoSettings()
             
             android.util.Log.d("PlayerActivityVLC", "Playing: ${ch.name}, URL: ${ch.url}")
             currentChannelName.value = ch.name

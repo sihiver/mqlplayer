@@ -105,13 +105,15 @@ class LoginActivity : ComponentActivity() {
                 val passwordFocusRequester = remember { FocusRequester() }
                 val loginButtonFocusRequester = remember { FocusRequester() }
 
-                val serverBaseUrl by remember {
-                    mutableStateOf(
-                        AuthRepository.getServerBaseUrl(this@LoginActivity)
-                    )
+                var serverBaseUrl by remember { mutableStateOf("") }
+                var username by remember { mutableStateOf("") }
+                var password by remember { mutableStateOf("") }
+
+                LaunchedEffect(Unit) {
+                    serverBaseUrl = AuthRepository.getServerBaseUrl(this@LoginActivity)
+                    username = AuthRepository.getUsername(this@LoginActivity)
+                    password = AuthRepository.getPassword(this@LoginActivity)
                 }
-                var username by remember { mutableStateOf(AuthRepository.getUsername(this@LoginActivity)) }
-                var password by remember { mutableStateOf(AuthRepository.getPassword(this@LoginActivity)) }
 
                 var isLoading by remember { mutableStateOf(false) }
                 var errorMessage by remember { mutableStateOf("") }
@@ -428,12 +430,12 @@ class LoginActivity : ComponentActivity() {
         val username = usernameRaw.trim()
         val password = passwordRaw.trim()
 
-        if (username.isBlank()) return LoginResult.Error("Username wajib diisi")
+        if (username.isBlank()) return LoginResult.Error("Username/Email wajib diisi")
         if (password.isBlank()) return LoginResult.Error("Password wajib diisi")
 
         return withContext(Dispatchers.IO) {
             fun doLogin(baseUrl: String): Pair<Int, JSONObject> {
-                val url = URL("$baseUrl/public/login")
+                val url = URL("$baseUrl/api/auth/login")
                 val connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 15000
@@ -444,7 +446,7 @@ class LoginActivity : ComponentActivity() {
                 }
 
                 val payload = JSONObject()
-                    .put("username", username)
+                    .put("email", username)
                     .put("password", password)
                     .toString()
 
@@ -475,7 +477,7 @@ class LoginActivity : ComponentActivity() {
             } catch (e: Exception) {
                 // If user entered a host without scheme, try http:// as fallback.
                 if (!hadScheme) {
-                    val host = inputTrimmed.ifBlank { "iptv.mqlspot.my.id:8088" }.removeSuffix("/")
+                    val host = inputTrimmed.ifBlank { "tv.mqlspot.my.id" }.removeSuffix("/")
                     val httpBase = AuthRepository.normalizeServerBaseUrl("http://$host")
                     usedBaseUrl = httpBase
                     try {
@@ -492,50 +494,20 @@ class LoginActivity : ComponentActivity() {
                 val message = json.optString("error", "").ifBlank { "HTTP $status" }
                 return@withContext LoginResult.Error(message)
             }
-            // mql_manager public: POST /public/login
-            // Respons umum: ok, user (appKey, expiresAt, …), opsional playlistId / publicPlaylistUrl.
-            // M3U publik: GET /public/m3u/{playlistId}.m3u atau GET /public/users/{appKey}/playlist.m3u
-            val ok = json.optBoolean("ok", false)
-            if (!ok) {
-                return@withContext LoginResult.Error("Login gagal")
+
+            val appKey = json.optString("token", "").trim()
+            if (appKey.isBlank()) {
+                return@withContext LoginResult.Error("Response tidak valid: token kosong")
             }
 
             val user = json.optJSONObject("user")
                 ?: return@withContext LoginResult.Error("Response tidak valid: user kosong")
 
-            val appKey = user.optString("appKey", "").trim()
-            if (appKey.isBlank()) {
-                return@withContext LoginResult.Error("Response tidak valid: appKey kosong")
-            }
-
-            val playlistId = AuthRepository.parsePlaylistIdFromLoginJson(json, user)
-
-            val playlistPath = json.optString("publicPlaylistUrl", "").trim()
-            if (playlistPath.isNotBlank() && playlistId <= 0L) {
-                val expectedSegment = "/public/users/${appKey}/"
-                val candidate = if (playlistPath.startsWith("http://") || playlistPath.startsWith("https://")) {
-                    try {
-                        URL(playlistPath).path
-                    } catch (_: Exception) {
-                        playlistPath
-                    }
-                } else {
-                    playlistPath
-                }
-                if (candidate.contains("/public/users/") && !candidate.contains(expectedSegment)) {
-                    return@withContext LoginResult.Error("Playlist tidak sesuai user (appKey mismatch)")
-                }
-            }
-
             val expiresAtRaw = user.optString("expiresAt", "").trim()
             val expiresAtMillis = AuthRepository.parseExpiresAtMillis(expiresAtRaw)
             val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
 
-            val fullPlaylistUrl = if (playlistId > 0L) {
-                AuthRepository.buildPublicM3uByPlaylistId(usedBaseUrl, playlistId)
-            } else {
-                AuthRepository.buildPublicPlaylistM3uUrl(usedBaseUrl, appKey)
-            }
+            val fullPlaylistUrl = "$usedBaseUrl/api/channels"
 
             if (isExpired) {
                 return@withContext LoginResult.Expired(
@@ -546,7 +518,7 @@ class LoginActivity : ComponentActivity() {
                     expiresAtMillis = expiresAtMillis,
                     message = "Akun sudah expired",
                     playlistUrl = fullPlaylistUrl,
-                    playlistId = playlistId,
+                    playlistId = -1L,
                 )
             }
 
@@ -558,7 +530,7 @@ class LoginActivity : ComponentActivity() {
                 expiresAtRaw = expiresAtRaw,
                 expiresAtMillis = expiresAtMillis,
                 isExpired = false,
-                playlistId = playlistId,
+                playlistId = -1L,
             )
         }
     }

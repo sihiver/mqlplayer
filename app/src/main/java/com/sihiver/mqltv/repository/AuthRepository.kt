@@ -18,7 +18,7 @@ import java.util.TimeZone
 import kotlin.math.max
 
 object AuthRepository {
-    private const val DEFAULT_PUBLIC_SERVER_BASE_URL = "http://iptv.mqlspot.my.id:8088"
+    private const val DEFAULT_PUBLIC_SERVER_BASE_URL = "https://tv.mqlspot.my.id"
 
     private const val PREFS_AUTH = "mqltv_auth"
     private const val PREFS_SECURE = "mqltv_secure"
@@ -49,14 +49,14 @@ object AuthRepository {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
-    fun savePassword(context: Context, password: String) {
+    suspend fun savePassword(context: Context, password: String) = withContext(Dispatchers.IO) {
         val trimmed = password.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank()) return@withContext
         securePrefs(context).edit().putString(KEY_PASSWORD, trimmed).apply()
     }
 
-    fun getPassword(context: Context): String {
-        return try {
+    suspend fun getPassword(context: Context): String = withContext(Dispatchers.IO) {
+        try {
             securePrefs(context).getString(KEY_PASSWORD, "")?.trim().orEmpty()
         } catch (_: Exception) {
             ""
@@ -98,7 +98,7 @@ object AuthRepository {
         val withScheme = if (base.contains("://")) {
             base
         } else {
-            // If user stored just a host (e.g. iptv.mqlspot.my.id:8088), prefer HTTP by default.
+            // If user stored just a host (e.g. tv.mqlspot.my.id), prefer HTTP by default.
             "http://$base"
         }
 
@@ -128,13 +128,8 @@ object AuthRepository {
      */
     fun getResolvedPlaylistUrl(context: Context): String {
         val base = getServerBaseUrl(context).trim()
-        val pid = getPlaylistId(context)
-        if (pid > 0L && base.isNotBlank()) {
-            return buildPublicM3uByPlaylistId(base, pid)
-        }
-        val key = getAppKey(context).trim()
-        return if (key.isNotBlank() && base.isNotBlank()) {
-            buildPublicPlaylistM3uUrl(base, key)
+        return if (base.isNotBlank()) {
+            "$base/api/channels?limit=1000"
         } else {
             getPlaylistUrl(context)
         }
@@ -229,12 +224,16 @@ object AuthRepository {
 
         return withContext(Dispatchers.IO) {
             try {
+                val appKey = getAppKey(context).trim()
                 val connection = (URL(playlistUrl).openConnection() as HttpURLConnection).apply {
                     // Some servers don't support HEAD well; GET with small timeouts is safer.
                     requestMethod = "GET"
                     instanceFollowRedirects = true
                     connectTimeout = 5000
                     readTimeout = 5000
+                    if (appKey.isNotEmpty()) {
+                        setRequestProperty("Authorization", "Bearer $appKey")
+                    }
                 }
 
                 val status = try {
@@ -277,11 +276,11 @@ object AuthRepository {
      * Endpoint `GET /public/users/{appKey}/status` bersifat opsional: jika **404**, tidak dianggap expired
      * dan akan lanjut ke **POST /public/login**.
      */
-    suspend fun probeExpiredFromLoginIfNeeded(context: Context, minIntervalMs: Long = 5 * 60 * 1000L): Boolean {
+    suspend fun probeExpiredFromLoginIfNeeded(context: Context, minIntervalMs: Long = 5 * 60 * 1000L): Boolean = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
         val last = prefs.getLong(KEY_LAST_LOGIN_PROBE_AT, 0L)
         val now = System.currentTimeMillis()
-        if (now - last < minIntervalMs) return false
+        if (now - last < minIntervalMs) return@withContext false
 
         prefs.edit().putLong(KEY_LAST_LOGIN_PROBE_AT, now).apply()
 
@@ -289,10 +288,10 @@ object AuthRepository {
         val appKey = getAppKey(context)
         if (appKey.isNotBlank()) {
             val byStatus = probeExpiredFromPublicStatus(context, appKey)
-            if (byStatus != null) return byStatus
+            if (byStatus != null) return@withContext byStatus
         }
 
-        return probeExpiredFromPublicLogin(context)
+        probeExpiredFromPublicLogin(context)
     }
 
     private suspend fun probeExpiredFromPublicStatus(context: Context, appKey: String): Boolean? {
@@ -300,13 +299,14 @@ object AuthRepository {
 
         return withContext(Dispatchers.IO) {
             fun runProbe(baseUrl: String): Boolean? {
-                val url = URL("$baseUrl/public/users/${appKey.trim()}/status")
+                val url = URL("$baseUrl/api/auth/me")
                 val connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 8000
                     instanceFollowRedirects = true
                     setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Authorization", "Bearer ${appKey.trim()}")
                 }
 
                 val status = try {
@@ -328,13 +328,6 @@ object AuthRepository {
                         markExpiredServer(context)
                         return true
                     }
-                    if (status == 404) {
-                        android.util.Log.d(
-                            "AuthRepository",
-                            "GET /public/users/.../status tidak ada (404) — lewati, pakai /public/login.",
-                        )
-                        return null
-                    }
                     android.util.Log.d("AuthRepository", "Status probe HTTP $status — lewati.")
                     return null
                 }
@@ -345,8 +338,7 @@ object AuthRepository {
                     JSONObject()
                 }
 
-                val user = json.optJSONObject("user")
-                val expiresAtRaw = user?.optString("expiresAt", "")?.trim().orEmpty()
+                val expiresAtRaw = json.optString("expiresAt", "").trim().orEmpty()
                 val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
                 val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
 
@@ -392,97 +384,98 @@ object AuthRepository {
         }
     }
 
-    private suspend fun probeExpiredFromPublicLogin(context: Context): Boolean {
-        val serverBaseUrl = getServerBaseUrl(context).trim().ifBlank { return false }.removeSuffix("/")
-        val username = getUsername(context).trim().ifBlank { return false }
-        val password = getPassword(context).trim().ifBlank { return false }
+    private suspend fun probeExpiredFromPublicLogin(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val serverBaseUrl = getServerBaseUrl(context).trim().ifBlank { return@withContext false }.removeSuffix("/")
+        val username = getUsername(context).trim().ifBlank { return@withContext false }
+        val password = getPassword(context).trim().ifBlank { return@withContext false }
 
-        return withContext(Dispatchers.IO) {
-            fun runLogin(baseUrl: String): Boolean {
-                val url = URL("$baseUrl/public/login")
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Accept", "application/json")
-                }
-
-                val payload = JSONObject()
-                    .put("username", username)
-                    .put("password", password)
-                    .toString()
-
-                connection.outputStream.use { os ->
-                    os.write(payload.toByteArray(Charsets.UTF_8))
-                }
-
-                val status = try { connection.responseCode } catch (_: Exception) { -1 }
-                val body = try {
-                    val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                    stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                } catch (_: Exception) {
-                    ""
-                }
-
-                val json = try {
-                    if (body.isNotBlank()) JSONObject(body) else JSONObject()
-                } catch (_: Exception) {
-                    JSONObject()
-                }
-
-                // /public/login returns: { ok: true, user: {...}, publicPlaylistUrl: "/public/users/{appKey}/playlist.m3u" }
-                val user = json.optJSONObject("user")
-                val expiresAtRaw = user?.optString("expiresAt", "")?.trim().orEmpty()
-                val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
-                val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
-
-                val appKey = user?.optString("appKey", "")?.trim().orEmpty()
-                if (appKey.isNotBlank()) {
-                    context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_APP_KEY, appKey)
-                        .apply()
-                }
-
-                val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                prefs.edit()
-                    .putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
-                    .putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
-                    .putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
-                    .putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
-                    .apply()
-
-                if (isExpired) {
-                    android.util.Log.w("AuthRepository", "Public login probe indicates expired. status=$status user=$username")
-                } else {
-                    android.util.Log.d("AuthRepository", "Public login probe OK. status=$status user=$username")
-                }
-
-                return isExpired
+        fun runLogin(baseUrl: String): Boolean {
+            val url = URL("$baseUrl/api/auth/login")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8000
+                readTimeout = 8000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
             }
 
-            try {
-                runLogin(serverBaseUrl)
-            } catch (e: Exception) {
-                if (serverBaseUrl.startsWith("https://")) {
-                    val httpBaseUrl = "http://" + serverBaseUrl.removePrefix("https://")
-                    try {
-                        val result = runLogin(httpBaseUrl)
-                        context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                            .edit()
-                            .putString(KEY_SERVER_BASE_URL, httpBaseUrl)
-                            .apply()
-                        result
-                    } catch (_: Exception) {
-                        android.util.Log.w("AuthRepository", "Public login probe failed: ${e.message}")
-                        false
-                    }
-                } else {
+            val payload = JSONObject()
+                .put("email", username)
+                .put("password", password)
+                .toString()
+
+            connection.outputStream.use { os ->
+                os.write(payload.toByteArray(Charsets.UTF_8))
+            }
+
+            val status = try { connection.responseCode } catch (_: Exception) { -1 }
+            val body = try {
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+
+            val json = try {
+                if (body.isNotBlank()) JSONObject(body) else JSONObject()
+            } catch (_: Exception) {
+                JSONObject()
+            }
+
+            if (status !in 200..299) {
+                return false
+            }
+
+            val user = json.optJSONObject("user")
+            val expiresAtRaw = user?.optString("expiresAt", "")?.trim().orEmpty()
+            val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
+            val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+
+            val token = json.optString("token", "").trim()
+            if (token.isNotBlank()) {
+                context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_APP_KEY, token)
+                    .apply()
+            }
+
+            val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
+                .putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
+                .putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
+                .putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+                .apply()
+
+            if (isExpired) {
+                android.util.Log.w("AuthRepository", "Public login probe indicates expired. status=$status user=$username")
+            } else {
+                android.util.Log.d("AuthRepository", "Public login probe OK. status=$status user=$username")
+            }
+
+            return isExpired
+        }
+
+        try {
+            runLogin(serverBaseUrl)
+        } catch (e: Exception) {
+            if (serverBaseUrl.startsWith("https://")) {
+                val httpBaseUrl = "http://" + serverBaseUrl.removePrefix("https://")
+                try {
+                    val result = runLogin(httpBaseUrl)
+                    context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_SERVER_BASE_URL, httpBaseUrl)
+                        .apply()
+                    result
+                } catch (_: Exception) {
                     android.util.Log.w("AuthRepository", "Public login probe failed: ${e.message}")
                     false
                 }
+            } else {
+                android.util.Log.w("AuthRepository", "Public login probe failed: ${e.message}")
+                false
             }
         }
     }
@@ -581,8 +574,8 @@ object AuthRepository {
      * **publicPlaylistUrl** selaras dengan server sebelum unduh .m3u.
      * Tanpa ini, klien hanya GET ke URL lama — jika API mengubah path/token playlist, daftar channel tidak pernah terbarui.
      */
-    suspend fun syncPlaylistUrlFromLoginApi(context: Context): Boolean {
-        if (!isLoggedIn(context)) return false
+    suspend fun syncPlaylistUrlFromLoginApi(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!isLoggedIn(context)) return@withContext false
         val username = getUsername(context).trim()
         val password = getPassword(context).trim()
         if (username.isBlank() || password.isBlank()) {
@@ -590,142 +583,111 @@ object AuthRepository {
                 "AuthRepository",
                 "syncPlaylistUrlFromLoginApi: butuh username + password tersimpan (login ulang jika perlu).",
             )
-            return false
+            return@withContext false
         }
 
-        return withContext(Dispatchers.IO) {
-            fun doLogin(baseUrl: String): Pair<Int, JSONObject> {
-                val url = URL("$baseUrl/public/login")
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 15000
-                    readTimeout = 15000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("Accept", "application/json")
-                }
-                val payload = JSONObject()
-                    .put("username", username)
-                    .put("password", password)
-                    .toString()
-                connection.outputStream.use { os ->
-                    os.write(payload.toByteArray(Charsets.UTF_8))
-                }
-                val status = connection.responseCode
-                val body = try {
-                    val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                    BufferedReader(InputStreamReader(stream)).use { it.readText() }
-                } catch (_: Exception) {
-                    ""
-                }
-                val json = try {
-                    if (body.isNotBlank()) JSONObject(body) else JSONObject()
-                } catch (_: Exception) {
-                    JSONObject()
-                }
-                return status to json
+        fun doLogin(baseUrl: String): Pair<Int, JSONObject> {
+            val url = URL("$baseUrl/api/auth/login")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
             }
+            val payload = JSONObject()
+                .put("email", username)
+                .put("password", password)
+                .toString()
+            connection.outputStream.use { os ->
+                os.write(payload.toByteArray(Charsets.UTF_8))
+            }
+            val status = connection.responseCode
+            val body = try {
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            } catch (_: Exception) {
+                ""
+            }
+            val json = try {
+                if (body.isNotBlank()) JSONObject(body) else JSONObject()
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            return status to json
+        }
 
-            var usedBase = getServerBaseUrl(context).trim().removeSuffix("/")
-            if (usedBase.isBlank()) return@withContext false
+        var usedBase = getServerBaseUrl(context).trim().removeSuffix("/")
+        if (usedBase.isBlank()) return@withContext false
 
-            val (status, json) = try {
-                doLogin(usedBase)
-            } catch (e: Exception) {
-                if (usedBase.startsWith("https://")) {
-                    val httpBase = "http://" + usedBase.removePrefix("https://")
-                    context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_SERVER_BASE_URL, httpBase)
-                        .apply()
-                    usedBase = httpBase
-                    try {
-                        doLogin(usedBase)
-                    } catch (e2: Exception) {
-                        android.util.Log.e("AuthRepository", "syncPlaylistUrlFromLoginApi login failed", e2)
-                        return@withContext false
-                    }
-                } else {
-                    android.util.Log.e("AuthRepository", "syncPlaylistUrlFromLoginApi login failed", e)
+        val (status, json) = try {
+            doLogin(usedBase)
+        } catch (e: Exception) {
+            if (usedBase.startsWith("https://")) {
+                val httpBase = "http://" + usedBase.removePrefix("https://")
+                context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_SERVER_BASE_URL, httpBase)
+                    .apply()
+                usedBase = httpBase
+                try {
+                    doLogin(usedBase)
+                } catch (e2: Exception) {
+                    android.util.Log.e("AuthRepository", "syncPlaylistUrlFromLoginApi login failed", e2)
                     return@withContext false
                 }
-            }
-
-            if (status !in 200..299) {
-                android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi HTTP $status")
-                return@withContext false
-            }
-            if (!json.optBoolean("ok", false)) {
-                android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi ok=false")
-                return@withContext false
-            }
-
-            val user = json.optJSONObject("user")
-                ?: run {
-                    android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi: user kosong")
-                    return@withContext false
-                }
-
-            val appKey = user.optString("appKey", "").trim()
-            if (appKey.isBlank()) {
-                android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi: appKey kosong")
-                return@withContext false
-            }
-
-            val playlistPath = json.optString("publicPlaylistUrl", "").trim()
-            if (playlistPath.isNotBlank()) {
-                val expectedSegment = "/public/users/${appKey}/"
-                val candidate = if (playlistPath.startsWith("http://") || playlistPath.startsWith("https://")) {
-                    try {
-                        URL(playlistPath).path
-                    } catch (_: Exception) {
-                        playlistPath
-                    }
-                } else {
-                    playlistPath
-                }
-                if (candidate.contains("/public/users/") && !candidate.contains(expectedSegment)) {
-                    android.util.Log.w(
-                        "AuthRepository",
-                        "syncPlaylistUrlFromLoginApi: publicPlaylistUrl tidak cocok appKey, pakai URL kanonik.",
-                    )
-                }
-            }
-
-            val expiresAtRaw = user.optString("expiresAt", "").trim()
-            val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
-            val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
-
-            val playlistId = parsePlaylistIdFromLoginJson(json, user)
-            val fullPlaylistUrl = if (playlistId > 0L) {
-                buildPublicM3uByPlaylistId(usedBase, playlistId)
             } else {
-                buildPublicPlaylistM3uUrl(usedBase, appKey)
+                android.util.Log.e("AuthRepository", "syncPlaylistUrlFromLoginApi login failed", e)
+                return@withContext false
+            }
+        }
+
+        if (status !in 200..299) {
+            android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi HTTP $status")
+            return@withContext false
+        }
+
+        val user = json.optJSONObject("user")
+            ?: run {
+                android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi: user kosong")
+                return@withContext false
             }
 
-            saveSession(
-                context = context,
-                serverBaseUrl = usedBase,
-                username = username,
-                playlistUrl = fullPlaylistUrl,
-                appKey = appKey,
-                expiresAtRaw = expiresAtRaw,
-                expiresAtMillis = expiresAtMillis,
-                isExpiredServer = isExpired,
-                playlistId = playlistId,
-            )
-
-            ChannelRepository.addPlaylistUrl(context, fullPlaylistUrl)
-
-            android.util.Log.d(
-                "AuthRepository",
-                "Playlist URL disegarkan dari API /public/login: $fullPlaylistUrl",
-            )
-            true
+        val appKey = json.optString("token", "").trim()
+        if (appKey.isBlank()) {
+            android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi: token kosong")
+            return@withContext false
         }
+
+        val expiresAtRaw = user.optString("expiresAt", "").trim()
+        val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
+        val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+
+        val fullPlaylistUrl = "$usedBase/api/channels"
+
+        saveSession(
+            context = context,
+            serverBaseUrl = usedBase,
+            username = username,
+            playlistUrl = fullPlaylistUrl,
+            appKey = appKey,
+            expiresAtRaw = expiresAtRaw,
+            expiresAtMillis = expiresAtMillis,
+            isExpiredServer = isExpired,
+            playlistId = -1L,
+        )
+
+        ChannelRepository.addPlaylistUrl(context, fullPlaylistUrl)
+
+        android.util.Log.d(
+            "AuthRepository",
+            "Playlist URL disegarkan dari API /api/auth/login: $fullPlaylistUrl",
+        )
+        true
     }
 
-    fun saveSession(
+    suspend fun saveSession(
         context: Context,
         serverBaseUrl: String,
         username: String,
@@ -736,7 +698,7 @@ object AuthRepository {
         isExpiredServer: Boolean = false,
         /** >0: unduh dari `GET /public/m3u/{id}.m3u` (mql_manager). ≤0: pakai appKey playlist. */
         playlistId: Long = -1L,
-    ) {
+    ) = withContext(Dispatchers.IO) {
         val normalizedServerBaseUrl = normalizeServerBaseUrl(serverBaseUrl)
         val normalizedRaw = expiresAtRaw.trim()
         val normalizedMillis = if (expiresAtMillis > 0L) {
@@ -789,7 +751,7 @@ object AuthRepository {
             .apply()
     }
 
-    fun clearSession(context: Context) {
+    suspend fun clearSession(context: Context) = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
         prefs.edit().clear().apply()
 

@@ -86,41 +86,47 @@ class PlayerActivityNative : ComponentActivity() {
             return
         }
 
-        // Ensure channels loaded
-        ChannelRepository.loadChannels(this)
-        val channel = ChannelRepository.getChannelById(channelId)
-        if (channel == null) {
-            Toast.makeText(this, "Channel tidak ditemukan", Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
-
-        val streamUrl = channel.url.trim()
-        if (streamUrl.isBlank()) {
-            Toast.makeText(this, "URL stream kosong", Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
-        
-        // Send online presence
-        presenceManager.sendOnlinePresence(channel.name, channel.url)
-        // Start heartbeat for native player
-        presenceManager.startHeartbeat()
-
-        // Extra safety: probe expiry in background (same behavior as other players)
         lifecycleScope.launch {
-            try {
-                if (AuthRepository.probeExpiredFromPlaylistUrl(this@PlayerActivityNative) ||
-                    AuthRepository.probeExpiredFromLoginIfNeeded(this@PlayerActivityNative)
-                ) {
-                    startActivity(Intent(this@PlayerActivityNative, ExpiredActivity::class.java))
-                    finish()
-                }
-            } catch (_: Exception) {
+            ChannelRepository.loadChannels(this@PlayerActivityNative)
+            val resolvedChannel = try {
+                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityNative, channelId)
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerActivityNative", "Error fetching stream info", e)
+                null
             }
-        }
 
-        setContent {
+            if (resolvedChannel == null) {
+                Toast.makeText(this@PlayerActivityNative, "Channel tidak ditemukan", Toast.LENGTH_SHORT).show()
+                finish()
+                return@launch
+            }
+
+            val streamUrl = resolvedChannel.url.trim()
+            if (streamUrl.isBlank()) {
+                Toast.makeText(this@PlayerActivityNative, "URL stream kosong", Toast.LENGTH_SHORT).show()
+                finish()
+                return@launch
+            }
+            
+            // Send online presence
+            presenceManager.sendOnlinePresence(resolvedChannel.name, resolvedChannel.url)
+            // Start heartbeat for native player
+            presenceManager.startHeartbeat()
+
+            // Extra safety: probe expiry in background (same behavior as other players)
+            launch {
+                try {
+                    if (AuthRepository.probeExpiredFromPlaylistUrl(this@PlayerActivityNative) ||
+                        AuthRepository.probeExpiredFromLoginIfNeeded(this@PlayerActivityNative)
+                    ) {
+                        startActivity(Intent(this@PlayerActivityNative, ExpiredActivity::class.java))
+                        finish()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            setContent {
             MQLTVTheme {
                 val isBuffering = remember { mutableStateOf(true) }
 
@@ -189,6 +195,7 @@ class PlayerActivityNative : ComponentActivity() {
             }
         }
     }
+}
 
     override fun onStop() {
         super.onStop()

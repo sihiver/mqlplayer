@@ -535,49 +535,44 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun initializePlayer() {
+        lifecycleScope.launch {
+            ChannelRepository.loadChannels(this@PlayerActivityExo)
+
+            val resolved = try {
+                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityExo, channelId)
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerActivityExo", "Error fetching stream info", e)
+                null
+            }
+
+            if (resolved == null) {
+                android.util.Log.e("PlayerActivityExo", "Channel stream info fetch failed or null for ID: $channelId")
+                android.widget.Toast.makeText(this@PlayerActivityExo, "Gagal memuat channel", android.widget.Toast.LENGTH_SHORT).show()
+                finish()
+                return@launch
+            }
+
+            setupPlayerWithChannel(resolved)
+        }
+    }
+
+    private fun setupPlayerWithChannel(channel: Channel) {
         try {
             val prefs = getSharedPreferences("video_settings", Context.MODE_PRIVATE)
             val accelerationSetting = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
 
-            ChannelRepository.loadChannels(this)
-
-            val channelBeforeRepair = ChannelRepository.getChannelById(channelId)
-            if (channelBeforeRepair != null &&
-                com.sihiver.mqltv.playback.DrmPlaybackHelper.needsVerspectiveDrmRepair(channelBeforeRepair.drmLicenseUrl)
-            ) {
-                val repaired = runBlocking {
-                    ChannelRepository.repairChannelDrmIfStaleVerspective(this@PlayerActivityExo, channelId)
-                }
-                if (!repaired) {
-                    android.widget.Toast.makeText(
-                        this,
-                        "DRM channel perlu diperbaiki. Impor ulang playlist JSON v216.",
-                        android.widget.Toast.LENGTH_LONG,
-                    ).show()
-                }
-            }
-
-            var channel = ChannelRepository.getChannelById(channelId)
-
-            if (channel == null) {
-                android.util.Log.e("PlayerActivityExo", "Channel not found with ID: $channelId")
-                android.widget.Toast.makeText(this, "Channel not found", android.widget.Toast.LENGTH_SHORT).show()
-                finish()
-                return
-            }
-
-            channel = com.sihiver.mqltv.playback.DrmPlaybackHelper.resolveChannelForPlayback(channel)
+            val resolved = com.sihiver.mqltv.playback.DrmPlaybackHelper.resolveChannelForPlayback(channel)
 
             // Semua jalur putar (grid, overlay daftar channel, nomor, CH±) lewat sini
-            ChannelRepository.addToRecentlyWatched(this, channel.id)
+            ChannelRepository.addToRecentlyWatched(this, resolved.id)
 
             android.util.Log.d(
                 "PlayerActivityExo",
-                "Playing channel: ${channel.name}, URL: ${channel.url}, DRM: ${channel.drmLicenseUrl.take(80).ifBlank { "(kosong)" }}",
+                "Playing channel: ${resolved.name}, URL: ${resolved.url}, DRM: ${resolved.drmLicenseUrl.take(80).ifBlank { "(kosong)" }}",
             )
 
             val effectiveDrm = com.sihiver.mqltv.playback.DrmPlaybackHelper
-                .sanitizeForPlayback(channel.drmLicenseUrl)
+                .sanitizeForPlayback(resolved.drmLicenseUrl)
             val httpFactory = com.sihiver.mqltv.playback.DrmPlaybackHelper
                 .createHttpDataSourceFactory(effectiveDrm)
             val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpFactory)
@@ -678,8 +673,8 @@ class PlayerActivityExo : ComponentActivity() {
                             android.util.Log.e("PlayerActivityExo", "Error code: ${error.errorCode}")
                             android.util.Log.e("PlayerActivityExo", "Error cause: ${error.cause?.message}")
                             
-                            val channel = ChannelRepository.getChannelById(channelId)
-                            val channelName = channel?.name ?: "Unknown"
+                            val ch = ChannelRepository.getChannelById(channelId)
+                            val channelName = ch?.name ?: "Unknown"
                             
                             // Log full error stack for DRM debugging
                             var currentError: Throwable? = error
@@ -792,10 +787,10 @@ class PlayerActivityExo : ComponentActivity() {
             playerView?.player = exoPlayer
             
             // Create media item and start playback
-            val mediaItem = createMediaItem(channel)
+            val mediaItem = createMediaItem(resolved)
             // Send online presence when starting playback from intent or initial load
             try {
-                presenceManager.sendOnlinePresence(channel.name, channel.url)
+                presenceManager.sendOnlinePresence(resolved.name, resolved.url)
             } catch (_: Exception) {
                 // ignore presence failures
             }

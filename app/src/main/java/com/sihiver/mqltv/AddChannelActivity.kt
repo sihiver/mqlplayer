@@ -550,7 +550,7 @@ fun ImportV216JsonScreen(
 
         Text(
             text = "Format: objek dengan array \"info\" (name, hls, logo, country_name, …). " +
-                "Contoh: http://iptv.mqlspot.my.id/v216.json",
+                "Contoh: https://tv.mqlspot.my.id/v216.json",
             color = Color.Gray,
             fontSize = 13.sp,
         )
@@ -591,7 +591,7 @@ fun ImportV216JsonScreen(
                     value = jsonUrl,
                     onValueChange = { jsonUrl = it },
                     label = { Text("JSON URL", color = Color.Gray) },
-                    placeholder = { Text("http://iptv.mqlspot.my.id/v216.json", color = Color.DarkGray) },
+                    placeholder = { Text("https://tv.mqlspot.my.id/v216.json", color = Color.DarkGray) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,

@@ -628,13 +628,17 @@ private fun PortraitInlinePlayer(
             playbackChannel = null
             return@LaunchedEffect
         }
-        var resolved = channel
-        if (DrmPlaybackHelper.needsVerspectiveDrmRepair(resolved.drmLicenseUrl)) {
-            ChannelRepository.repairChannelDrmIfStaleVerspective(context, resolved.id)
-            ChannelRepository.loadChannels(context)
-            resolved = ChannelRepository.getChannelById(resolved.id) ?: resolved
+        val resolved = try {
+            ChannelRepository.fetchChannelStreamInfo(context, channel.id)
+        } catch (e: Exception) {
+            android.util.Log.e("PortraitInlinePlayer", "Error resolving channel", e)
+            null
         }
-        playbackChannel = DrmPlaybackHelper.resolveChannelForPlayback(resolved)
+        if (resolved != null) {
+            playbackChannel = DrmPlaybackHelper.resolveChannelForPlayback(resolved)
+        } else {
+            playbackChannel = DrmPlaybackHelper.resolveChannelForPlayback(channel)
+        }
     }
 
     val playerView = remember(context) {
