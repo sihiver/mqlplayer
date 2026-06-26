@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,17 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
@@ -120,14 +132,18 @@ class LoginActivity : ComponentActivity() {
                 var loginFocused by remember { mutableStateOf(false) }
                 val loginInteractionSource = remember { MutableInteractionSource() }
 
+                var isPasswordVisible by remember { mutableStateOf(false) }
+
                 val tvTextFieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.White,
-                    unfocusedBorderColor = Color(0xFF888888),
-                    focusedLabelColor = Color.White,
+                    focusedBorderColor = Color(0xFFE50914),
+                    unfocusedBorderColor = Color(0x33FFFFFF),
+                    focusedLabelColor = Color(0xFFE50914),
                     unfocusedLabelColor = Color(0xFFAAAAAA),
                     cursorColor = Color(0xFFE50914),
-                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedContainerColor = Color(0x1AFFFFFF),
+                    unfocusedContainerColor = Color(0x0DFFFFFF)
                 )
 
                 LaunchedEffect(isTvDevice) {
@@ -142,252 +158,343 @@ class LoginActivity : ComponentActivity() {
                 val buttonHeight = if (isTvDevice) 56.dp else 48.dp
                 val cardMaxWidth = if (isTvDevice) 640.dp else 520.dp
 
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    Column(
+                @Composable
+                fun LoginFormCard() {
+                    Card(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(screenPadding),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                            .fillMaxWidth()
+                            .heightIn(min = 0.dp)
+                            .widthIn(max = cardMaxWidth),
+                        colors = CardDefaults.cardColors(
+                            containerColor = Color(0x99181516),
+                        ),
+                        border = BorderStroke(1.dp, Color(0x1DFFFFFF)),
+                        shape = RoundedCornerShape(16.dp)
                     ) {
-                        Card(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 0.dp)
-                                .padding(horizontal = 0.dp)
-                                .let { base ->
-                                    if (isTvDevice) base else base
-                                }
-                                .widthIn(max = cardMaxWidth),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                            ),
+                                .padding(if (isTvDevice) 32.dp else 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(fieldSpacing),
                         ) {
-                            Column(
+                            Text(
+                                text = "Sign In",
+                                fontSize = titleFontSize,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = { Text("Username") },
+                                singleLine = true,
+                                colors = tvTextFieldColors,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { passwordFocusRequester.requestFocus() }
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(if (isTvDevice) 32.dp else 20.dp),
-                                verticalArrangement = Arrangement.spacedBy(fieldSpacing),
-                            ) {
-                                Text(
-                                    text = "Login",
-                                    fontSize = titleFontSize,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
+                                    .focusRequester(usernameFocusRequester)
+                                    .onKeyEvent { event ->
+                                        if (!isTvDevice) return@onKeyEvent false
+                                        if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
+                                        when (event.key) {
+                                            Key.DirectionDown -> {
+                                                passwordFocusRequester.requestFocus()
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    }
+                            )
 
-                                OutlinedTextField(
-                                    value = username,
-                                    onValueChange = { username = it },
-                                    label = { Text("Username") },
-                                    singleLine = true,
-                                    colors = if (isTvDevice) tvTextFieldColors else OutlinedTextFieldDefaults.colors(),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                    keyboardActions = KeyboardActions(
-                                        onNext = { passwordFocusRequester.requestFocus() }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(usernameFocusRequester)
-                                        .onKeyEvent { event ->
-                                            if (!isTvDevice) return@onKeyEvent false
-                                            if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
-                                            when (event.key) {
-                                                Key.DirectionDown -> {
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = { Text("Password") },
+                                singleLine = true,
+                                visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    val icon = if (isPasswordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
+                                    val desc = if (isPasswordVisible) "Hide password" else "Show password"
+                                    IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
+                                        Icon(imageVector = icon, contentDescription = desc, tint = Color(0xFFAAAAAA))
+                                    }
+                                },
+                                colors = tvTextFieldColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(passwordFocusRequester)
+                                    .onKeyEvent { event ->
+                                        if (!isTvDevice) return@onKeyEvent false
+                                        if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
+                                        when (event.key) {
+                                            Key.DirectionDown -> {
+                                                loginButtonFocusRequester.requestFocus()
+                                                true
+                                            }
+                                            Key.DirectionUp -> {
+                                                usernameFocusRequester.requestFocus()
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    },
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { loginButtonFocusRequester.requestFocus() }
+                                )
+                            )
+
+                            if (errorMessage.isNotBlank()) {
+                                Text(
+                                    text = errorMessage,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontSize = if (isTvDevice) 16.sp else 13.sp,
+                                )
+                            }
+
+                            fun handleLoginClick() {
+                                errorMessage = ""
+                                isLoading = true
+                                scope.launch {
+                                    val result = try {
+                                        login(serverBaseUrl, username, password)
+                                    } catch (e: Exception) {
+                                        LoginResult.Error(e.message ?: "Login failed")
+                                    }
+
+                                    when (result) {
+                                        is LoginResult.Success -> {
+                                            AuthRepository.savePassword(this@LoginActivity, password)
+
+                                            AuthRepository.saveSession(
+                                                context = this@LoginActivity,
+                                                serverBaseUrl = result.serverBaseUrl,
+                                                username = result.username,
+                                                playlistUrl = result.playlistUrl,
+                                                appKey = result.appKey,
+                                                expiresAtRaw = result.expiresAtRaw,
+                                                expiresAtMillis = result.expiresAtMillis,
+                                                isExpiredServer = result.isExpired,
+                                                playlistId = result.playlistId,
+                                            )
+
+                                            ChannelRepository.clearPlaylistUrls(this@LoginActivity)
+                                            ChannelRepository.addPlaylistUrl(this@LoginActivity, result.playlistUrl)
+                                            ChannelRepository.removeDefaultSamplePlaylistForLoggedInUser(this@LoginActivity)
+
+                                            isLoading = false
+                                            if (result.isExpired) {
+                                                startActivity(Intent(this@LoginActivity, ExpiredActivity::class.java))
+                                                finish()
+                                            } else {
+                                                startActivity(Intent(this@LoginActivity, MainActivity::class.java))
+                                                finish()
+                                            }
+                                        }
+
+                                        is LoginResult.Error -> {
+                                            isLoading = false
+                                            errorMessage = result.message
+                                        }
+
+                                        is LoginResult.Expired -> {
+                                            AuthRepository.savePassword(this@LoginActivity, password)
+
+                                            AuthRepository.saveSession(
+                                                context = this@LoginActivity,
+                                                serverBaseUrl = result.serverBaseUrl,
+                                                username = result.username,
+                                                playlistUrl = result.playlistUrl,
+                                                appKey = result.appKey,
+                                                expiresAtRaw = result.expiresAtRaw,
+                                                expiresAtMillis = result.expiresAtMillis,
+                                                isExpiredServer = true,
+                                                playlistId = result.playlistId,
+                                            )
+
+                                            if (result.playlistUrl.isNotBlank()) {
+                                                ChannelRepository.clearPlaylistUrls(this@LoginActivity)
+                                                ChannelRepository.addPlaylistUrl(this@LoginActivity, result.playlistUrl)
+                                                ChannelRepository.removeDefaultSamplePlaylistForLoggedInUser(this@LoginActivity)
+                                            }
+
+                                            isLoading = false
+                                            startActivity(Intent(this@LoginActivity, ExpiredActivity::class.java))
+                                            finish()
+                                        }
+                                    }
+                                }
+                            }
+
+                            val loginShape = RoundedCornerShape(12.dp)
+                            val loginEnabled = !isLoading
+                            val loginBackground = when {
+                                isLoading -> Color(0xFF9E0810)
+                                !loginEnabled -> Color(0xFF7A0C10)
+                                loginFocused && isTvDevice -> Color(0xFFFF3B3B)
+                                else -> Color(0xFFE50914)
+                            }
+                            val loginFocusBorder = if (isTvDevice && loginFocused) {
+                                BorderStroke(3.dp, Color.White)
+                            } else {
+                                BorderStroke(0.dp, Color.Transparent)
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(buttonHeight)
+                                    .alpha(if (isLoading) 0.85f else 1f)
+                                    .then(
+                                        if (isTvDevice && loginFocused && !isLoading) {
+                                            Modifier.scale(1.03f)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .focusRequester(loginButtonFocusRequester)
+                                    .onFocusChanged { loginFocused = it.isFocused }
+                                    .focusable(
+                                        enabled = loginEnabled,
+                                        interactionSource = loginInteractionSource,
+                                    )
+                                    .onKeyEvent { event ->
+                                        if (!isTvDevice) return@onKeyEvent false
+                                        when (event.type) {
+                                            KeyEventType.KeyDown -> when (event.key) {
+                                                Key.Enter, Key.DirectionCenter, Key.NumPadEnter -> {
+                                                    if (loginEnabled) handleLoginClick()
+                                                    true
+                                                }
+                                                else -> false
+                                            }
+                                            KeyEventType.KeyUp -> when (event.key) {
+                                                Key.DirectionUp -> {
                                                     passwordFocusRequester.requestFocus()
                                                     true
                                                 }
                                                 else -> false
                                             }
-                                        }
-                                )
-
-                                OutlinedTextField(
-                                    value = password,
-                                    onValueChange = { password = it },
-                                    label = { Text("Password") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    colors = if (isTvDevice) tvTextFieldColors else OutlinedTextFieldDefaults.colors(),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(passwordFocusRequester)
-                                        .onKeyEvent { event ->
-                                            if (!isTvDevice) return@onKeyEvent false
-                                            if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
-                                            when (event.key) {
-                                                Key.DirectionDown -> {
-                                                    loginButtonFocusRequester.requestFocus()
-                                                    true
-                                                }
-                                                Key.DirectionUp -> {
-                                                    usernameFocusRequester.requestFocus()
-                                                    true
-                                                }
-                                                else -> false
-                                            }
-                                        },
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = { loginButtonFocusRequester.requestFocus() }
-                                    )
-                                )
-
-                                if (errorMessage.isNotBlank()) {
-                                    Text(
-                                        text = errorMessage,
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontSize = if (isTvDevice) 16.sp else 13.sp,
-                                    )
-                                }
-
-                                fun handleLoginClick() {
-                                    errorMessage = ""
-                                    isLoading = true
-                                    scope.launch {
-                                        val result = try {
-                                            login(serverBaseUrl, username, password)
-                                        } catch (e: Exception) {
-                                            LoginResult.Error(e.message ?: "Login failed")
-                                        }
-
-                                        when (result) {
-                                            is LoginResult.Success -> {
-                                                AuthRepository.savePassword(this@LoginActivity, password)
-
-                                                AuthRepository.saveSession(
-                                                    context = this@LoginActivity,
-                                                    serverBaseUrl = result.serverBaseUrl,
-                                                    username = result.username,
-                                                    playlistUrl = result.playlistUrl,
-                                                    appKey = result.appKey,
-                                                    expiresAtRaw = result.expiresAtRaw,
-                                                    expiresAtMillis = result.expiresAtMillis,
-                                                    isExpiredServer = result.isExpired,
-                                                    playlistId = result.playlistId,
-                                                )
-
-                                                ChannelRepository.clearPlaylistUrls(this@LoginActivity)
-                                                ChannelRepository.addPlaylistUrl(this@LoginActivity, result.playlistUrl)
-                                                ChannelRepository.removeDefaultSamplePlaylistForLoggedInUser(this@LoginActivity)
-
-                                                isLoading = false
-                                                if (result.isExpired) {
-                                                    startActivity(Intent(this@LoginActivity, ExpiredActivity::class.java))
-                                                    finish()
-                                                } else {
-                                                    startActivity(Intent(this@LoginActivity, MainActivity::class.java))
-                                                    finish()
-                                                }
-                                            }
-
-                                            is LoginResult.Error -> {
-                                                isLoading = false
-                                                errorMessage = result.message
-                                            }
-
-                                            is LoginResult.Expired -> {
-                                                AuthRepository.savePassword(this@LoginActivity, password)
-
-                                                AuthRepository.saveSession(
-                                                    context = this@LoginActivity,
-                                                    serverBaseUrl = result.serverBaseUrl,
-                                                    username = result.username,
-                                                    playlistUrl = result.playlistUrl,
-                                                    appKey = result.appKey,
-                                                    expiresAtRaw = result.expiresAtRaw,
-                                                    expiresAtMillis = result.expiresAtMillis,
-                                                    isExpiredServer = true,
-                                                    playlistId = result.playlistId,
-                                                )
-
-                                                if (result.playlistUrl.isNotBlank()) {
-                                                    ChannelRepository.clearPlaylistUrls(this@LoginActivity)
-                                                    ChannelRepository.addPlaylistUrl(this@LoginActivity, result.playlistUrl)
-                                                    ChannelRepository.removeDefaultSamplePlaylistForLoggedInUser(this@LoginActivity)
-                                                }
-
-                                                isLoading = false
-                                                startActivity(Intent(this@LoginActivity, ExpiredActivity::class.java))
-                                                finish()
-                                            }
+                                            else -> false
                                         }
                                     }
-                                }
+                                    .clickable(
+                                        enabled = loginEnabled,
+                                        interactionSource = loginInteractionSource,
+                                        indication = null,
+                                    ) { handleLoginClick() }
+                                    .border(loginFocusBorder, loginShape)
+                                    .background(loginBackground, loginShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (isLoading) "Memproses..." else "Login",
+                                    color = Color.White,
+                                    fontSize = if (isTvDevice) 18.sp else 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
 
-                                val loginShape = RoundedCornerShape(12.dp)
-                                val loginEnabled = !isLoading
-                                val loginBackground = when {
-                                    isLoading -> Color(0xFF9E0810)
-                                    !loginEnabled -> Color(0xFF7A0C10)
-                                    loginFocused && isTvDevice -> Color(0xFFFF3B3B)
-                                    else -> Color(0xFFE50914)
-                                }
-                                val loginFocusBorder = if (isTvDevice && loginFocused) {
-                                    BorderStroke(3.dp, Color.White)
-                                } else {
-                                    BorderStroke(0.dp, Color.Transparent)
+                val backgroundBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF1E070A),
+                        Color(0xFF070405)
+                    )
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = Color.Transparent
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(backgroundBrush)
+                    ) {
+                        val isLandscape = isTvDevice || LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+                        if (isLandscape) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(screenPadding),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 40.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.Start
+                                ) {
+                                    Text(
+                                        text = "MQLTV",
+                                        fontSize = 54.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFE50914),
+                                        letterSpacing = 2.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = "Premium IPTV Gateway",
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "Akses seluruh channel TV premium, serial, dan dynamic streaming Anda secara langsung dan cepat di mana saja.",
+                                        fontSize = 16.sp,
+                                        color = Color(0xFFB3B3B3),
+                                        lineHeight = 24.sp
+                                    )
                                 }
 
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(buttonHeight)
-                                        .alpha(if (isLoading) 0.85f else 1f)
-                                        .then(
-                                            if (isTvDevice && loginFocused && !isLoading) {
-                                                Modifier.scale(1.03f)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .focusRequester(loginButtonFocusRequester)
-                                        .onFocusChanged { loginFocused = it.isFocused }
-                                        .focusable(
-                                            enabled = loginEnabled,
-                                            interactionSource = loginInteractionSource,
-                                        )
-                                        .onKeyEvent { event ->
-                                            if (!isTvDevice) return@onKeyEvent false
-                                            when (event.type) {
-                                                KeyEventType.KeyDown -> when (event.key) {
-                                                    Key.Enter, Key.DirectionCenter, Key.NumPadEnter -> {
-                                                        if (loginEnabled) handleLoginClick()
-                                                        true
-                                                    }
-                                                    else -> false
-                                                }
-                                                KeyEventType.KeyUp -> when (event.key) {
-                                                    Key.DirectionUp -> {
-                                                        passwordFocusRequester.requestFocus()
-                                                        true
-                                                    }
-                                                    else -> false
-                                                }
-                                                else -> false
-                                            }
-                                        }
-                                        .clickable(
-                                            enabled = loginEnabled,
-                                            interactionSource = loginInteractionSource,
-                                            indication = null,
-                                        ) { handleLoginClick() }
-                                        .border(loginFocusBorder, loginShape)
-                                        .background(loginBackground, loginShape),
-                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1.1f),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = if (isLoading) "Memproses..." else "Login",
-                                        color = Color.White,
-                                        fontSize = if (isTvDevice) 18.sp else 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                    LoginFormCard()
                                 }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(screenPadding),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "MQLTV",
+                                    fontSize = 40.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFE50914),
+                                    letterSpacing = 2.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Premium IPTV Gateway",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFAAAAAA),
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(36.dp))
+
+                                LoginFormCard()
                             }
                         }
                     }

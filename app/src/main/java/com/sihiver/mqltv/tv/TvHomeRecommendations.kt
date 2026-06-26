@@ -155,19 +155,6 @@ object TvHomeRecommendations {
         val channelId = prefs.getLong(KEY_CHANNEL_ID, -1L)
         if (channelId <= 0L) return
 
-        try {
-            appContext.contentResolver.update(
-                TvContractCompat.buildChannelUri(channelId),
-                android.content.ContentValues().apply {
-                    put(TvContractCompat.Channels.COLUMN_BROWSABLE, 1)
-                },
-                null,
-                null,
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "setBrowsable failed", e)
-        }
-
         if (isPreviewChannelBrowsable(appContext, channelId)) {
             prefs.edit { putBoolean(KEY_BROWSABLE_REQUESTED, true) }
             Log.d(TAG, "Channel $channelId browsable=true")
