@@ -651,13 +651,16 @@ class MainActivity : ComponentActivity() {
                                     label = "sidebarItemScale"
                                 )
 
+                                val cardPaddingHorizontal = if (sidebarExpanded) 10.dp else 6.dp
+                                val rowPaddingHorizontal = if (sidebarExpanded) 12.dp else 10.dp
+
                                 fun activate() {
                                     onClick()
                                 }
                                 Material3Card(
                                     onClick = onClick,
                                     modifier = Modifier
-                                        .padding(horizontal = 10.dp)
+                                        .padding(horizontal = cardPaddingHorizontal)
                                         .fillMaxWidth()
                                         .height(50.dp)
                                         .then(
@@ -704,18 +707,20 @@ class MainActivity : ComponentActivity() {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                            .padding(horizontal = rowPaddingHorizontal),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = if (sidebarExpanded) Arrangement.Start else Arrangement.Center
                                     ) {
-                                        // Left indicator pill
-                                        Box(
-                                            modifier = Modifier
-                                                .width(4.dp)
-                                                .height(indicatorHeight)
-                                                .background(Color(0xFFE50914), RoundedCornerShape(2.dp))
-                                        )
-
-                                        Spacer(modifier = Modifier.width(if (selected) 10.dp else 12.dp))
+                                        // Left indicator pill (only drawn when selected to save space)
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(4.dp)
+                                                    .height(indicatorHeight)
+                                                    .background(Color(0xFFE50914), RoundedCornerShape(2.dp))
+                                            )
+                                            Spacer(modifier = Modifier.width(if (sidebarExpanded) 12.dp else 6.dp))
+                                        }
 
                                         icon()
 
