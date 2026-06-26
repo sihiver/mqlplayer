@@ -78,9 +78,8 @@ import java.util.Locale
 
 private val PortraitLiveBackgroundBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0xFF0A2A63),
-        Color(0xFF081F4B),
-        Color(0xFF061736),
+        Color(0xFF1E070A), // Premium dark wine red
+        Color(0xFF070405)  // Premium dark charcoal
     )
 )
 

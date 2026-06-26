@@ -15,6 +15,8 @@ import kotlinx.coroutines.delay
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -60,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -110,9 +113,8 @@ private const val KEY_FORCE_TV_MODE = "force_tv_mode"
 val LocalIsTvMode = staticCompositionLocalOf { false }
 private val AppGlobalBackgroundBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0xFF0A2A63),
-        Color(0xFF081F4B),
-        Color(0xFF061736),
+        Color(0xFF1E070A), // Premium dark wine red
+        Color(0xFF070405)  // Premium dark charcoal
     )
 )
 
@@ -458,6 +460,10 @@ class MainActivity : ComponentActivity() {
                     val liveGridEntryFocusRequester = remember { FocusRequester() }
                     val sidebarWidth by animateDpAsState(
                         targetValue = if (sidebarExpanded) 220.dp else 72.dp,
+                        animationSpec = tween(
+                            durationMillis = 250,
+                            easing = FastOutSlowInEasing
+                        ),
                         label = "tvSidebarWidth"
                     )
 
@@ -593,10 +599,16 @@ class MainActivity : ComponentActivity() {
                                     .padding(horizontal = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (sidebarExpanded) {
+                                if (sidebarWidth > 140.dp) {
+                                    val headerAlpha by animateFloatAsState(
+                                        targetValue = if (sidebarExpanded) 1f else 0f,
+                                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                                        label = "sidebarHeaderAlpha"
+                                    )
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
+                                        verticalArrangement = Arrangement.Center,
+                                        modifier = Modifier.alpha(headerAlpha)
                                     ) {
                                         Material3Text(
                                             text = "MQLTV",
@@ -644,10 +656,12 @@ class MainActivity : ComponentActivity() {
                                 var focused by remember { mutableStateOf(false) }
                                 val indicatorHeight by animateDpAsState(
                                     targetValue = if (selected) 20.dp else 0.dp,
+                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                                     label = "sidebarIndicatorHeight"
                                 )
                                 val itemScale by animateFloatAsState(
                                     targetValue = if (focused) 1.04f else 1.0f,
+                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                                     label = "sidebarItemScale"
                                 )
 
@@ -724,7 +738,12 @@ class MainActivity : ComponentActivity() {
 
                                         icon()
 
-                                        if (sidebarExpanded) {
+                                        if (sidebarWidth > 140.dp) {
+                                            val textAlpha by animateFloatAsState(
+                                                targetValue = if (sidebarExpanded) 1f else 0f,
+                                                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                                                label = "sidebarTextAlpha"
+                                            )
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Material3Text(
                                                 text = label,
@@ -732,7 +751,8 @@ class MainActivity : ComponentActivity() {
                                                 fontSize = 14.sp,
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.alpha(textAlpha)
                                             )
                                         }
                                     }
@@ -941,13 +961,6 @@ fun ProfileScreen(
     val cardPadding = if (isTvMode) 32.dp else 18.dp
     val titleSize = if (isTvMode) 28.sp else 24.sp
 
-    val profileBgBrush = Brush.verticalGradient(
-        colors = listOf(
-            Color(0xFF1E070A), // Dark wine red matching sidebar
-            Color(0xFF070405)  // Dark charcoal/black
-        )
-    )
-
     // InfoRow Helper inside scope
     @Composable
     fun InfoRow(icon: ImageVector, label: String, value: String) {
@@ -992,7 +1005,7 @@ fun ProfileScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(profileBgBrush)
+            .background(AppGlobalBackgroundBrush)
             .padding(screenPadding),
         contentAlignment = Alignment.Center,
     ) {
