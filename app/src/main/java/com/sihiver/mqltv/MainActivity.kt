@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -54,6 +55,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -552,16 +554,80 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        val sidebarBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xF2161214), // Dark wine black
+                                Color(0xF20F0D0E)  // Dark charcoal black
+                            )
+                        )
                         Column(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
                                 .fillMaxHeight()
                                 .width(sidebarWidth)
                                 .zIndex(1f)
-                                .background(Color(0xCC0E2D66))
-                                .padding(vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .background(sidebarBrush)
+                                .border(
+                                    width = (0.5).dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color(0x26FFFFFF),
+                                            Color(0x05FFFFFF)
+                                        )
+                                    ),
+                                    shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
+                                )
+                                .padding(vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            // Branded Header
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(72.dp)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (sidebarExpanded) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Material3Text(
+                                            text = "MQLTV",
+                                            color = Color(0xFFE50914),
+                                            fontSize = 26.sp,
+                                            fontWeight = FontWeight.Black,
+                                            letterSpacing = 2.sp
+                                        )
+                                        Material3Text(
+                                            text = "PREMIUM IPTV",
+                                            color = Color(0xFF888888),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.5.sp
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .background(Color(0x33E50914), RoundedCornerShape(8.dp))
+                                            .border(1.dp, Color(0xFFE50914), RoundedCornerShape(8.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Material3Text(
+                                            text = "M",
+                                            color = Color(0xFFE50914),
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
                             @Composable
                             fun TvMenuItem(
                                 index: Int,
@@ -571,6 +637,15 @@ class MainActivity : ComponentActivity() {
                                 onClick: () -> Unit
                             ) {
                                 var focused by remember { mutableStateOf(false) }
+                                val indicatorHeight by animateDpAsState(
+                                    targetValue = if (selected) 20.dp else 0.dp,
+                                    label = "sidebarIndicatorHeight"
+                                )
+                                val itemScale by animateFloatAsState(
+                                    targetValue = if (focused) 1.04f else 1.0f,
+                                    label = "sidebarItemScale"
+                                )
+
                                 fun activate() {
                                     onClick()
                                 }
@@ -579,16 +654,13 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier
                                         .padding(horizontal = 10.dp)
                                         .fillMaxWidth()
-                                        .height(56.dp)
+                                        .height(50.dp)
+                                        .then(
+                                            if (focused) Modifier.scale(itemScale) else Modifier
+                                        )
                                         .onKeyEvent { event ->
-                                            // TV UX: for the Live tab header we want DPAD Right from the sidebar
-                                            // to land on the first header action (Search). For other tabs, or
-                                            // when the header isn't currently composed, let the default focus
-                                            // system handle navigation (and avoid FocusRequester crashes).
                                             if (event.key == Key.DirectionRight) {
                                                 if (selectedTab == 0 && event.type == KeyEventType.KeyDown) {
-                                                    // Prioritas kembali ke grid Live agar saat balik dari sidebar fokus ke channel.
-                                                    // Fallback ke header search jika grid belum siap/ter-compose.
                                                     val ok = runCatching {
                                                         liveGridEntryFocusRequester.requestFocus()
                                                     }.isSuccess || runCatching {
@@ -616,27 +688,39 @@ class MainActivity : ComponentActivity() {
                                         .focusable(),
                                     colors = Material3CardDefaults.cardColors(
                                         containerColor = when {
-                                            focused -> Color(0xCC2A62B8)
-                                            selected -> Color(0xB31F4E95)
-                                            else -> Color(0x9920437E)
+                                            focused -> Color(0x1FFFFFFF)
+                                            selected -> Color(0x12E50914)
+                                            else -> Color.Transparent
                                         }
                                     ),
-                                    border = if (focused) BorderStroke(2.dp, Color(0xFFE50914)) else null,
-                                    shape = RoundedCornerShape(12.dp)
+                                    border = if (focused) BorderStroke(1.dp, Color(0xFFE50914)) else null,
+                                    shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        // Left indicator pill
+                                        Box(
+                                            modifier = Modifier
+                                                .width(4.dp)
+                                                .height(indicatorHeight)
+                                                .background(Color(0xFFE50914), RoundedCornerShape(2.dp))
+                                        )
+
+                                        Spacer(modifier = Modifier.width(if (selected) 10.dp else 12.dp))
+
                                         icon()
+
                                         if (sidebarExpanded) {
+                                            Spacer(modifier = Modifier.width(12.dp))
                                             Material3Text(
                                                 text = label,
-                                                color = if (selected || focused) Color.White else Color(0xFFD6E3FF),
+                                                color = if (selected || focused) Color.White else Color(0xFFAAAAAA),
                                                 fontSize = 14.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -687,6 +771,9 @@ class MainActivity : ComponentActivity() {
                                     startActivity(intent)
                                 }
                             )
+
+                            Spacer(modifier = Modifier.weight(1f))
+
                             TvMenuItem(
                                 index = 3,
                                 label = "Profile",
