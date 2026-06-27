@@ -1,0 +1,107 @@
+package com.sihiver.mqltv.ui.live
+
+import android.content.Context
+import android.graphics.Color
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.RecyclerView
+import coil.load
+import com.sihiver.mqltv.R
+import com.sihiver.mqltv.model.Channel
+
+class TvChannelGridAdapter(
+    private val context: Context,
+    private val onClick: (Channel) -> Unit,
+    private val onNavigateUpFromFirstRow: (() -> Unit)? = null,
+    private val onFocused: ((Channel) -> Unit)? = null,
+    private val columns: Int = 6
+) : RecyclerView.Adapter<TvChannelGridAdapter.ChannelViewHolder>() {
+
+    private var channels: List<Channel> = emptyList()
+
+    fun submitList(newChannels: List<Channel>) {
+        val diffCallback = object : DiffUtil.Callback() {
+            override fun getOldListSize() = channels.size
+            override fun getNewListSize() = newChannels.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return channels[oldItemPosition].id == newChannels[newItemPosition].id
+            }
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return channels[oldItemPosition] == newChannels[newItemPosition]
+            }
+        }
+        val diffResult = DiffUtil.calculateDiff(diffCallback)
+        channels = newChannels
+        diffResult.dispatchUpdatesTo(this)
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChannelViewHolder {
+        val view = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_grid_channel, parent, false)
+        return ChannelViewHolder(view)
+    }
+
+    override fun onBindViewHolder(holder: ChannelViewHolder, position: Int) {
+        holder.bind(channels[position], position)
+    }
+
+    override fun getItemCount(): Int = channels.size
+
+    inner class ChannelViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val logoView: ImageView = itemView.findViewById(R.id.channel_logo)
+        private val fallbackText: TextView = itemView.findViewById(R.id.channel_text_fallback)
+        private val nameView: TextView = itemView.findViewById(R.id.channel_name)
+        private val numberView: TextView = itemView.findViewById(R.id.channel_number)
+
+        fun bind(channel: Channel, position: Int) {
+            nameView.text = channel.name
+            numberView.text = "CH ${position + 1}"
+
+            if (channel.logo.isNotBlank()) {
+                fallbackText.visibility = View.GONE
+                logoView.visibility = View.VISIBLE
+                logoView.load(channel.logo) {
+                    crossfade(true)
+                }
+            } else {
+                logoView.visibility = View.GONE
+                fallbackText.visibility = View.VISIBLE
+                fallbackText.text = channel.name.take(5).uppercase()
+            }
+
+            val isFirstRow = position < columns
+
+            itemView.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    onFocused?.invoke(channel)
+                }
+            }
+
+            itemView.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (isFirstRow && onNavigateUpFromFirstRow != null) {
+                                onNavigateUpFromFirstRow.invoke()
+                                return@setOnKeyListener true
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                            onClick(channel)
+                            return@setOnKeyListener true
+                        }
+                    }
+                }
+                false
+            }
+
+            itemView.setOnClickListener {
+                onClick(channel)
+            }
+        }
+    }
+}

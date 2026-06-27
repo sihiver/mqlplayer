@@ -75,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
@@ -2097,50 +2098,71 @@ private fun LiveStyleCategoryGridScreen(
         }
 
         val gridColumns = if (isTv) 6 else 3
-        LazyVerticalGrid(
-            columns = if (isTv) GridCells.Fixed(6) else GridCells.Fixed(3),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(bottom = 20.dp)
-        ) {
-            gridItemsIndexed(filteredChannels) { index, channel ->
-                val isFirstGridRow = index < gridColumns
-                val shouldAttachSidebarEntryRequester = isTv &&
-                    sidebarEntryTargetId != null &&
-                    channel.id == sidebarEntryTargetId
-                val shouldAttachFirstItemRequester = isTv &&
-                    index == 0 &&
-                    (!shouldAttachSidebarEntryRequester || tabToGridFocusRequester === gridFirstItemFocusRequester)
-                LiveChannelGridCard(
-                    channel = channel,
-                    channelNumber = index + 1,
-                    modifier = Modifier
-                        .then(
-                            // Selalu pasang requester di sel pertama selama grid ada isi — jika tidak,
-                            // focusDown dari tab mengarah ke requester yang tidak pernah di-attach (crash).
-                            if (shouldAttachFirstItemRequester) {
-                                Modifier.focusRequester(gridFirstItemFocusRequester)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .then(
-                            if (shouldAttachSidebarEntryRequester) {
-                                Modifier.focusRequester(sidebarGridEntryFocusRequester)
-                            } else {
-                                Modifier
-                            }
-                        ),
-                    onClick = playFromLiveGrid,
-                    onNavigateUpFromFirstRow = if (isTv) navigateUpFromFirstGridRow else null,
-                    isFirstGridRow = isFirstGridRow,
-                    onFocused = {
-                        lastFocusedChannelId = channel.id
-                    },
-                )
+        if (isTv) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    // Allow focus requester so sidebar can jump back to this grid container
+                    .focusRequester(sidebarGridEntryFocusRequester)
+                    // First item focus requester used when jumping from top tabs
+                    .focusRequester(gridFirstItemFocusRequester),
+                factory = { ctx ->
+                    val view = android.view.LayoutInflater.from(ctx)
+                        .inflate(R.layout.layout_tv_grid, null, false)
+                    val recyclerView = view.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_channels)
+                    recyclerView.layoutManager = androidx.recyclerview.widget.GridLayoutManager(ctx, gridColumns)
+                    val adapter = com.sihiver.mqltv.ui.live.TvChannelGridAdapter(
+                        context = ctx,
+                        onClick = playFromLiveGrid,
+                        onNavigateUpFromFirstRow = navigateUpFromFirstGridRow,
+                        onFocused = { ch -> lastFocusedChannelId = ch.id },
+                        columns = gridColumns
+                    )
+                    recyclerView.adapter = adapter
+                    
+                    // Add item decoration for spacing
+                    val spacing = (14 * ctx.resources.displayMetrics.density).toInt()
+                    recyclerView.addItemDecoration(object : androidx.recyclerview.widget.RecyclerView.ItemDecoration() {
+                        override fun getItemOffsets(
+                            outRect: android.graphics.Rect,
+                            view: android.view.View,
+                            parent: androidx.recyclerview.widget.RecyclerView,
+                            state: androidx.recyclerview.widget.RecyclerView.State
+                        ) {
+                            outRect.left = spacing / 2
+                            outRect.right = spacing / 2
+                            outRect.top = spacing / 2
+                            outRect.bottom = spacing / 2
+                        }
+                    })
+                    
+                    view
+                },
+                update = { view ->
+                    val recyclerView = view.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_channels)
+                    val adapter = recyclerView.adapter as com.sihiver.mqltv.ui.live.TvChannelGridAdapter
+                    adapter.submitList(filteredChannels)
+                }
+            )
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
+                gridItemsIndexed(filteredChannels) { index, channel ->
+                    LiveChannelGridCard(
+                        channel = channel,
+                        channelNumber = index + 1,
+                        onClick = playFromLiveGrid,
+                        isFirstGridRow = index < 3,
+                    )
+                }
             }
         }
     }
