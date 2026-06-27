@@ -467,6 +467,30 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             )
+                            2 -> RadioChannelsScreen(
+                                onChannelClick = { channel ->
+                                    try {
+                                        ChannelRepository.addToRecentlyWatched(this@MainActivity, channel.id)
+                                        if (!isTvDevice) {
+                                            startActivity(
+                                                PortraitLiveGuideActivity.createIntent(this@MainActivity, channel.id)
+                                            )
+                                        } else {
+                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
+                                            val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
+                                            val intent = when (playerType) {
+                                                "VLC" -> Intent(this@MainActivity, PlayerActivityVLC::class.java)
+                                                "Native" -> Intent(this@MainActivity, PlayerActivityNative::class.java)
+                                                else -> Intent(this@MainActivity, PlayerActivityExo::class.java)
+                                            }
+                                            intent.putExtra("CHANNEL_ID", channel.id)
+                                            startActivity(intent)
+                                        }
+                                    } catch (e: Exception) {
+                                        Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                    }
+                                }
+                            )
                             -1 -> AddChannelScreenXML(onChannelAdded = { selectedTab = 0 })
                             3 -> ProfileScreen(
                                 onLogout = performLogout,
@@ -593,6 +617,30 @@ class MainActivity : ComponentActivity() {
                                     headerFavoritesFocusRequester = headerFavoritesFocusRequester,
                                     gridEntryFocusRequester = liveGridEntryFocusRequester,
                                 )
+                                2 -> RadioChannelsScreen(
+                                    onChannelClick = { channel ->
+                                        try {
+                                            ChannelRepository.addToRecentlyWatched(this@MainActivity, channel.id)
+
+                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
+                                            val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
+
+                                            val intent = when (playerType) {
+                                                "VLC" -> Intent(this@MainActivity, PlayerActivityVLC::class.java)
+                                                "Native" -> Intent(this@MainActivity, PlayerActivityNative::class.java)
+                                                else -> Intent(this@MainActivity, PlayerActivityExo::class.java)
+                                            }
+                                            intent.putExtra("CHANNEL_ID", channel.id)
+                                            startActivity(intent)
+                                        } catch (e: Exception) {
+                                            Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                        }
+                                    },
+                                    headerSearchFocusRequester = headerSearchFocusRequester,
+                                    headerRefreshFocusRequester = headerRefreshFocusRequester,
+                                    headerFavoritesFocusRequester = headerFavoritesFocusRequester,
+                                    gridEntryFocusRequester = liveGridEntryFocusRequester,
+                                )
                                 -1 -> AddChannelScreenXML(onChannelAdded = { selectedTab = 0 })
                                 3 -> ProfileScreen(
                                     onLogout = performLogout,
@@ -636,6 +684,7 @@ class MainActivity : ComponentActivity() {
                                         val views = listOf(
                                             Triple(R.id.nav_live, 0, R.drawable.ic_live_tv),
                                             Triple(R.id.nav_movies, 1, R.drawable.ic_movie),
+                                            Triple(R.id.nav_radio, 2, R.drawable.ic_radio),
                                             Triple(R.id.nav_add, -1, R.drawable.ic_add),
                                             Triple(R.id.nav_profile, 3, R.drawable.ic_profile),
                                             Triple(R.id.nav_settings, 4, R.drawable.ic_settings)
@@ -644,6 +693,7 @@ class MainActivity : ComponentActivity() {
                                         val titles = mapOf(
                                             0 to "Live",
                                             1 to "MOVIES",
+                                            2 to "RADIO",
                                             -1 to "Add",
                                             3 to "Profile",
                                             4 to "Settings"
@@ -683,21 +733,24 @@ class MainActivity : ComponentActivity() {
                                         // Sekaligus mengunci navigasi atas/bawah agar tidak keluar dari sidebar.
                                         val navLive     = findViewById<android.view.View>(R.id.nav_live)
                                         val navMovies   = findViewById<android.view.View>(R.id.nav_movies)
+                                        val navRadio    = findViewById<android.view.View>(R.id.nav_radio)
                                         val navAdd      = findViewById<android.view.View>(R.id.nav_add)
                                         val navProfile  = findViewById<android.view.View>(R.id.nav_profile)
                                         val navSettings = findViewById<android.view.View>(R.id.nav_settings)
 
-                                        // Rantai DOWN: live → movies → add → profile → settings → (diam di settings)
+                                        // Rantai DOWN: live → movies → radio → add → profile → settings → (diam di settings)
                                         navLive.nextFocusDownId     = R.id.nav_movies
-                                        navMovies.nextFocusDownId   = R.id.nav_add
+                                        navMovies.nextFocusDownId   = R.id.nav_radio
+                                        navRadio.nextFocusDownId    = R.id.nav_add
                                         navAdd.nextFocusDownId      = R.id.nav_profile
                                         navProfile.nextFocusDownId  = R.id.nav_settings
                                         navSettings.nextFocusDownId = R.id.nav_settings  // kunci batas bawah
 
-                                        // Rantai UP: settings → profile → add → movies → live → (diam di live)
+                                        // Rantai UP: settings → profile → add → radio → movies → live → (diam di live)
                                         navSettings.nextFocusUpId = R.id.nav_profile
                                         navProfile.nextFocusUpId  = R.id.nav_add
-                                        navAdd.nextFocusUpId      = R.id.nav_movies
+                                        navAdd.nextFocusUpId      = R.id.nav_radio
+                                        navRadio.nextFocusUpId    = R.id.nav_movies
                                         navMovies.nextFocusUpId   = R.id.nav_live
                                         navLive.nextFocusUpId     = R.id.nav_live         // kunci batas atas
                                     }
@@ -711,6 +764,7 @@ class MainActivity : ComponentActivity() {
                                 val views = listOf(
                                     R.id.nav_live to 0,
                                     R.id.nav_movies to 1,
+                                    R.id.nav_radio to 2,
                                     R.id.nav_add to -1,
                                     R.id.nav_profile to 3,
                                     R.id.nav_settings to 4
@@ -757,6 +811,12 @@ class MainActivity : ComponentActivity() {
                                     label = { Material3Text("MOVIES", color = if (selectedTab == 1) Color(0xFFE50914) else Color.Gray) },
                                     selected = selectedTab == 1,
                                     onClick = { selectedTab = 1 }
+                                )
+                                NavigationBarItem(
+                                    icon = { Icon(painterResource(R.drawable.ic_radio), contentDescription = "RADIO", tint = if (selectedTab == 2) Color(0xFFE50914) else Color.Gray) },
+                                    label = { Material3Text("RADIO", color = if (selectedTab == 2) Color(0xFFE50914) else Color.Gray) },
+                                    selected = selectedTab == 2,
+                                    onClick = { selectedTab = 2 }
                                 )
                                 NavigationBarItem(
                                     icon = { Icon(Icons.Default.Add, contentDescription = "Add", tint = Color(0xFFE50914)) },
@@ -2031,6 +2091,89 @@ fun MovieChannelsScreen(
         gridEntryFocusRequester = gridEntryFocusRequester,
         singleSectionTitle = "Movie",
     )
+}
+
+@Composable
+fun RadioChannelsScreen(
+    onChannelClick: (Channel) -> Unit,
+    headerSearchFocusRequester: FocusRequester? = null,
+    headerRefreshFocusRequester: FocusRequester? = null,
+    headerFavoritesFocusRequester: FocusRequester? = null,
+    gridEntryFocusRequester: FocusRequester? = null,
+) {
+    val context = LocalContext.current
+    var channels by remember { mutableStateOf(ChannelRepository.getAllChannels()) }
+    val channelsRevision by ChannelRepository.channelsRevision.collectAsState(initial = 0)
+    var refreshKey by remember { mutableIntStateOf(0) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshKey++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(refreshKey, channelsRevision) {
+        ChannelRepository.loadChannels(context)
+        ChannelRepository.loadRecentlyWatched(context)
+        ChannelRepository.loadFavorites(context)
+        channels = ChannelRepository.getAllChannels()
+    }
+
+    val radioPool = remember(channels) {
+        channels.filter { it.category.contains("radio", ignoreCase = true) }
+    }
+
+    if (radioPool.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0A1828)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_radio),
+                    contentDescription = null,
+                    tint = Color.Gray.copy(alpha = 0.5f),
+                    modifier = Modifier.size(80.dp)
+                )
+                Material3Text(
+                    text = "Tidak ada saluran Radio tersedia.",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Material3Text(
+                    text = "Pastikan playlist Anda memiliki channel dengan kategori 'Radio'.",
+                    color = Color.Gray,
+                    fontSize = 14.sp
+                )
+            }
+        }
+    } else {
+        LiveStyleCategoryGridScreen(
+            channelPool = radioPool,
+            reloadGeneration = refreshKey,
+            channelsRevision = channelsRevision,
+            onPlaylistRefreshFinished = { refreshKey++ },
+            onChannelClick = onChannelClick,
+            headerSearchFocusRequester = headerSearchFocusRequester,
+            headerRefreshFocusRequester = headerRefreshFocusRequester,
+            headerFavoritesFocusRequester = headerFavoritesFocusRequester,
+            gridEntryFocusRequester = gridEntryFocusRequester,
+            singleSectionTitle = "Radio",
+        )
+    }
 }
 
 @Composable

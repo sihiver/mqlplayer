@@ -56,6 +56,7 @@
     <!-- Menu Items -->
     <include layout="@layout/item_tv_sidebar" android:id="@+id/nav_live" />
     <include layout="@layout/item_tv_sidebar" android:id="@+id/nav_movies" />
+    <include layout="@layout/item_tv_sidebar" android:id="@+id/nav_radio" />
     <include layout="@layout/item_tv_sidebar"
         android:id="@+id/nav_add"
         android:nextFocusDown="@id/nav_profile" />
