@@ -113,7 +113,7 @@
             android:paddingEnd="28dp"
             android:paddingTop="14dp"
             android:paddingBottom="14dp"
-            android:text="← KEMBALI"
+            android:text="← KEMBALI KE LOGIN"
             android:fontFamily="monospace"
             android:textColor="#FFFF8888"
             android:backgroundTint="#00000000"

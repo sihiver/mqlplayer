@@ -68,6 +68,11 @@ class ExpiredActivity : ComponentActivity() {
 
         val btn = findViewById<Button>(R.id.expired_btn_refresh)
         btn?.setOnClickListener {
+            AuthRepository.logout(this@ExpiredActivity)
+            val i = Intent(this@ExpiredActivity, LoginActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            startActivity(i)
             finish()
         }
 
