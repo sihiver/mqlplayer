@@ -22,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,6 +102,7 @@ class PlayerActivityRadio : ComponentActivity() {
             if (currentChannel != null) {
                 RadioPlayerScreen(
                     channel = currentChannel,
+                    channelIndex = currentRadioIndex.intValue,
                     isPlaying = isRadioPlaying.value,
                     isLoading = isRadioLoading.value,
                     onPlayPause = {
@@ -199,6 +201,7 @@ class PlayerActivityRadio : ComponentActivity() {
 @Composable
 fun RadioPlayerScreen(
     channel: Channel,
+    channelIndex: Int,
     isPlaying: Boolean,
     isLoading: Boolean,
     onPlayPause: () -> Unit,
@@ -216,6 +219,13 @@ fun RadioPlayerScreen(
         } catch (e: Exception) {
             // Ignore
         }
+    }
+
+    var showChannelNumber by remember { mutableStateOf(false) }
+    LaunchedEffect(channelIndex) {
+        showChannelNumber = true
+        delay(4000)
+        showChannelNumber = false
     }
 
     Box(
@@ -322,6 +332,26 @@ fun RadioPlayerScreen(
                     focusRequester = nextFocus,
                     nextFocusLeft = playPauseFocus,
                     nextFocusRight = prevFocus // Wrap around
+                )
+            }
+        }
+        
+        // Channel Number Overlay
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.TopEnd
+        ) {
+            if (showChannelNumber) {
+                Text(
+                    text = (channelIndex + 1).toString(),
+                    color = Color.White, // Lebih cerah
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
         }
