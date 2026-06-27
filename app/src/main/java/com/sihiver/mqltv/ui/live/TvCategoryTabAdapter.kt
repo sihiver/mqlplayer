@@ -52,11 +52,11 @@ class TvCategoryTabAdapter(
     inner class TabViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val tvName: TextView = itemView.findViewById(R.id.tv_category_name)
 
-        fun bind(category: String, isSelected: Boolean) {
-            tvName.text = formatLiveCategoryTabLabel(category)
-            itemView.isSelected = isSelected
-
-            itemView.setOnFocusChangeListener { _, hasFocus ->
+        init {
+            // Set listeners ONCE in constructor - NOT inside bind() to prevent focus event loops
+            itemView.setOnFocusChangeListener { v, hasFocus ->
+                val category = categories.getOrNull(bindingAdapterPosition) ?: return@setOnFocusChangeListener
+                v.isSelected = hasFocus || (category == selectedCategory)
                 if (hasFocus) {
                     onCategoryFocused(category)
                 }
@@ -64,6 +64,7 @@ class TvCategoryTabAdapter(
 
             itemView.setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN) {
+                    val category = categories.getOrNull(bindingAdapterPosition) ?: return@setOnKeyListener false
                     when (keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             onNavigateUp?.invoke()
@@ -83,8 +84,14 @@ class TvCategoryTabAdapter(
             }
 
             itemView.setOnClickListener {
+                val category = categories.getOrNull(bindingAdapterPosition) ?: return@setOnClickListener
                 onCategoryClicked(category)
             }
+        }
+
+        fun bind(category: String, isSelected: Boolean) {
+            tvName.text = formatLiveCategoryTabLabel(category)
+            itemView.isSelected = isSelected || itemView.isFocused
         }
     }
 }

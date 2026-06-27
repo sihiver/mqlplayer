@@ -1933,7 +1933,7 @@ private fun LiveStyleCategoryGridScreen(
                     .fillMaxWidth()
                     .focusRequester(searchActionFocusRequester)
                     .focusProperties {
-                        down = tabFocusRequesters.getValue(selectedCategory)
+                        down = tvTabsFocusRequester
                     },
                 factory = { ctx ->
                     val view = android.view.LayoutInflater.from(ctx)
