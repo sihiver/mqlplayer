@@ -1807,11 +1807,33 @@ private fun LiveStyleCategoryGridScreen(
     val tabFocusRequesters = remember(categoryTabs) {
         categoryTabs.associateWith { FocusRequester() }
     }
+    // Stable reference ke RecyclerView tabs (diisi dari factory block) — dipakai langsung oleh navigasi D-Pad.
+    val rvTabsRef = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<androidx.recyclerview.widget.RecyclerView?>(null) }
+
     // Baca selectedCategory saat dipanggil — fokus+scroll ke tab yang sedang aktif (filter).
     // Dipakai dari baris pertama grid (UP) dan dari header (DOWN); hindari traversal spasial yang salah.
     val focusSelectedCategoryTabAndScroll: () -> Unit = {
         if (isTv) {
-            runCatching { tvTabsFocusRequester.requestFocus() }
+            val rv = rvTabsRef.value
+            if (rv != null && rv.childCount > 0) {
+                val idx = categoryTabs.indexOf(selectedCategory).let { if (it != -1) it else 0 }
+                rv.scrollToPosition(idx)
+                var retries = 0
+                fun tryFocus() {
+                    val target = rv.layoutManager?.findViewByPosition(idx)
+                    if (target != null) {
+                        target.requestFocus()
+                    } else if (retries < 10) {
+                        retries++
+                        rv.postDelayed({ tryFocus() }, 16)
+                    } else {
+                        rv.getChildAt(0)?.requestFocus()
+                    }
+                }
+                rv.post { tryFocus() }
+            } else {
+                runCatching { tvTabsFocusRequester.requestFocus() }
+            }
         } else {
             val fr = tabFocusRequesters[selectedCategory]
                 ?: categoryTabs.firstOrNull()?.let { tabFocusRequesters[it] }
@@ -2063,6 +2085,7 @@ private fun LiveStyleCategoryGridScreen(
             }
         }
 
+
         when {
             singleSectionTitle != null -> {
                 Material3Text(
@@ -2112,28 +2135,8 @@ private fun LiveStyleCategoryGridScreen(
                         )
                         rvTabs.adapter = adapter
                         
-                        // Attach focus listener to the AndroidView itself to pass focus to its RecyclerView
-                        view.setOnFocusChangeListener { _, hasFocus ->
-                            if (hasFocus && rvTabs.childCount > 0) {
-                                val idx = categoryTabs.indexOf(selectedCategory).let { if (it != -1) it else 0 }
-                                // Scroll to selected tab first, then poll until view is laid out and request focus
-                                rvTabs.scrollToPosition(idx)
-                                var retries = 0
-                                fun tryFocus() {
-                                    val targetView = rvTabs.layoutManager?.findViewByPosition(idx)
-                                    if (targetView != null) {
-                                        targetView.requestFocus()
-                                    } else if (retries < 10) {
-                                        retries++
-                                        rvTabs.postDelayed({ tryFocus() }, 16)
-                                    } else {
-                                        // Fallback if view doesn't render
-                                        rvTabs.getChildAt(0)?.requestFocus()
-                                    }
-                                }
-                                rvTabs.post { tryFocus() }
-                            }
-                        }
+                        // Store stable reference so we can directly focus correct tab from outside factory
+                        rvTabsRef.value = rvTabs
                         
                         view
                     },
