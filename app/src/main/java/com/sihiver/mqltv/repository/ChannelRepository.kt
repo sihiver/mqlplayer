@@ -121,37 +121,37 @@ object ChannelRepository {
         return true
     }
     
-    // Return all channels with deduplication by URL.
-    // Preference: customChannels (user-added/imported) override sampleChannels when URLs collide.
+    // Return all channels with deduplication by ID and URL.
+    // Preference: customChannels (user-added/imported) override sampleChannels when IDs or URLs collide.
     fun getAllChannels(): List<Channel> {
         val result = mutableListOf<Channel>()
         val seenUrls = mutableSetOf<String>()
+        val seenIds = mutableSetOf<Int>()
 
-        // Create thread-safe snapshots to prevent ConcurrentModificationException 
-        // when background sync overlaps with playlist auto-refresh.
-        val customSnapshot = try {
+        // Create thread-safe snapshots using synchronized block to prevent ConcurrentModificationException 
+        val customSnapshot = synchronized(channelLock) {
             customChannels.toList()
-        } catch (e: java.util.ConcurrentModificationException) {
-            try { customChannels.toTypedArray().toList() } catch (ignored: Exception) { emptyList() }
         }
 
         // Add custom/user channels first (they take precedence)
         for (ch in customSnapshot) {
-            if (ch.url.isEmpty() || seenUrls.add(ch.url)) {
-                result.add(ch)
+            if (seenIds.add(ch.id)) {
+                if (ch.url.isEmpty() || seenUrls.add(ch.url)) {
+                    result.add(ch)
+                }
             }
         }
 
-        val sampleSnapshot = try {
+        val sampleSnapshot = synchronized(channelLock) {
             getSampleChannels().toList()
-        } catch (e: java.util.ConcurrentModificationException) {
-            try { getSampleChannels().toTypedArray().toList() } catch (ignored: Exception) { emptyList() }
         }
 
-        // Then add sample channels only if URL not already present
+        // Then add sample channels only if ID and URL not already present
         for (ch in sampleSnapshot) {
-            if (ch.url.isEmpty() || seenUrls.add(ch.url)) {
-                result.add(ch)
+            if (seenIds.add(ch.id)) {
+                if (ch.url.isEmpty() || seenUrls.add(ch.url)) {
+                    result.add(ch)
+                }
             }
         }
 
@@ -1280,7 +1280,6 @@ object ChannelRepository {
             saveChannels(context)
         }
     }
-
     fun clearPlaylistUrls(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
         prefs.edit {
@@ -1294,17 +1293,23 @@ object ChannelRepository {
 
         // Simpan sebagai JSON array agar field dengan koma (drmLicenseUrl ClearKey JSON) tidak terpotong.
         val arr = JSONArray()
-        for (ch in customChannels) {
-            arr.put(
-                JSONObject()
-                    .put("id", ch.id)
-                    .put("name", ch.name)
-                    .put("url", ch.url)
-                    .put("logo", ch.logo)
-                    .put("category", ch.category)
-                    .put("source", ch.source)
-                    .put("drm", ch.drmLicenseUrl)
-            )
+        val seenIds = mutableSetOf<Int>()
+        val uniqueChannels = synchronized(channelLock) {
+            customChannels.toList()
+        }
+        for (ch in uniqueChannels) {
+            if (seenIds.add(ch.id)) {
+                arr.put(
+                    JSONObject()
+                        .put("id", ch.id)
+                        .put("name", ch.name)
+                        .put("url", ch.url)
+                        .put("logo", ch.logo)
+                        .put("category", ch.category)
+                        .put("source", ch.source)
+                        .put("drm", ch.drmLicenseUrl)
+                )
+            }
         }
         prefs.edit {
             putString("custom_channels_json", arr.toString())
@@ -1317,6 +1322,73 @@ object ChannelRepository {
         _channelsRevision.value++
     }
 
+    fun loadChannels(context: Context) {
+        val prefs = context.getSharedPreferences("channels", Context.MODE_PRIVATE)
+        sampleChannelsCleared = prefs.getBoolean("samples_cleared", false)
+        nextId = prefs.getInt("next_id", 100)
+
+        synchronized(channelLock) {
+            customChannels.clear()
+
+            // Format baru: JSON array (aman terhadap koma dalam drmLicenseUrl)
+            val jsonStr = prefs.getString("custom_channels_json", "").orEmpty().trim()
+            if (jsonStr.isNotEmpty()) {
+                try {
+                    val arr = JSONArray(jsonStr)
+                    val seenIds = mutableSetOf<Int>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optInt("id", 0)
+                        if (seenIds.add(id)) {
+                            customChannels.add(
+                                Channel(
+                                    id = id,
+                                    name = obj.optString("name", ""),
+                                    url = obj.optString("url", ""),
+                                    logo = obj.optString("logo", ""),
+                                    category = obj.optString("category", ""),
+                                    source = obj.optString("source", ""),
+                                    drmLicenseUrl = obj.optString("drm", ""),
+                                )
+                            )
+                        }
+                    }
+                    return
+                } catch (_: Exception) {
+                    // Fall through ke format lama jika JSON korup
+                }
+            }
+
+            // Format lama (migrasi): comma-delimited — hanya dibaca jika format baru belum ada.
+            // Setelah dibaca, langsung disimpan ulang dalam format baru.
+            val legacyStr = prefs.getString("custom_channels", "").orEmpty()
+            if (legacyStr.isNotEmpty()) {
+                val seenIds = mutableSetOf<Int>()
+                legacyStr.split("|").forEach { channelStr ->
+                    val parts = channelStr.split(",")
+                    if (parts.size >= 5) {
+                        val id = parts[0].toIntOrNull() ?: 0
+                        if (seenIds.add(id)) {
+                            customChannels.add(
+                                Channel(
+                                    id = id,
+                                    name = parts[1],
+                                    url = parts[2],
+                                    logo = parts[3],
+                                    category = parts[4],
+                                    source = if (parts.size >= 6) parts[5] else "",
+                                    drmLicenseUrl = if (parts.size >= 7) parts[6] else "",
+                                )
+                            )
+                        }
+                    }
+                }
+                // Migrasi: simpan ulang ke format JSON baru sekarang
+                saveChannels(context)
+            }
+        }
+    }
+    
     /**
      * Setelah playlist di-update: buang ID terakhir ditonton yang channel-nya sudah dihapus,
      * lalu sinkronkan ulang kartu di beranda Android TV.
@@ -1332,63 +1404,7 @@ object ChannelRepository {
         }
         TvHomeRecommendations.syncAsync(context)
     }
-    
-    fun loadChannels(context: Context) {
-        val prefs = context.getSharedPreferences("channels", Context.MODE_PRIVATE)
-        sampleChannelsCleared = prefs.getBoolean("samples_cleared", false)
-        nextId = prefs.getInt("next_id", 100)
-        customChannels.clear()
 
-        // Format baru: JSON array (aman terhadap koma dalam drmLicenseUrl)
-        val jsonStr = prefs.getString("custom_channels_json", "").orEmpty().trim()
-        if (jsonStr.isNotEmpty()) {
-            try {
-                val arr = JSONArray(jsonStr)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    customChannels.add(
-                        Channel(
-                            id = obj.optInt("id", 0),
-                            name = obj.optString("name", ""),
-                            url = obj.optString("url", ""),
-                            logo = obj.optString("logo", ""),
-                            category = obj.optString("category", ""),
-                            source = obj.optString("source", ""),
-                            drmLicenseUrl = obj.optString("drm", ""),
-                        )
-                    )
-                }
-                return
-            } catch (_: Exception) {
-                // Fall through ke format lama jika JSON korup
-            }
-        }
-
-        // Format lama (migrasi): comma-delimited — hanya dibaca jika format baru belum ada.
-        // Setelah dibaca, langsung disimpan ulang dalam format baru.
-        val legacyStr = prefs.getString("custom_channels", "").orEmpty()
-        if (legacyStr.isNotEmpty()) {
-            legacyStr.split("|").forEach { channelStr ->
-                val parts = channelStr.split(",")
-                if (parts.size >= 5) {
-                    customChannels.add(
-                        Channel(
-                            id = parts[0].toIntOrNull() ?: 0,
-                            name = parts[1],
-                            url = parts[2],
-                            logo = parts[3],
-                            category = parts[4],
-                            source = if (parts.size >= 6) parts[5] else "",
-                            drmLicenseUrl = if (parts.size >= 7) parts[6] else "",
-                        )
-                    )
-                }
-            }
-            // Migrasi: simpan ulang ke format JSON baru sekarang
-            saveChannels(context)
-        }
-    }
-    
     /**
      * Pastikan URL playlist ter-resolve akun ada di prefs (mis. setelah data lama tanpa KEY_PLAYLIST_URLS).
      */
@@ -1547,6 +1563,9 @@ object ChannelRepository {
             var changed = 0
             val beforeSize = customChannels.size
             customChannels.removeAll { ch ->
+                // Remove channels that belong to this sync source using both possible source tags
+                ch.source == SOURCE_ACCOUNT_PLAYLIST ||
+                ch.source == channelSourceTag ||
                 belongsToAccountPlaylistImport(context, ch.source, accountPlaylistUrl)
             }
             val removedCount = beforeSize - customChannels.size

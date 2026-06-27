@@ -2116,13 +2116,22 @@ private fun LiveStyleCategoryGridScreen(
                         view.setOnFocusChangeListener { _, hasFocus ->
                             if (hasFocus && rvTabs.childCount > 0) {
                                 val idx = categoryTabs.indexOf(selectedCategory).let { if (it != -1) it else 0 }
-                                // Scroll to selected tab first, then in next frame request focus on it
+                                // Scroll to selected tab first, then poll until view is laid out and request focus
                                 rvTabs.scrollToPosition(idx)
-                                rvTabs.post {
+                                var retries = 0
+                                fun tryFocus() {
                                     val targetView = rvTabs.layoutManager?.findViewByPosition(idx)
-                                        ?: rvTabs.getChildAt(0)
-                                    targetView?.requestFocus()
+                                    if (targetView != null) {
+                                        targetView.requestFocus()
+                                    } else if (retries < 10) {
+                                        retries++
+                                        rvTabs.postDelayed({ tryFocus() }, 16)
+                                    } else {
+                                        // Fallback if view doesn't render
+                                        rvTabs.getChildAt(0)?.requestFocus()
+                                    }
                                 }
+                                rvTabs.post { tryFocus() }
                             }
                         }
                         
