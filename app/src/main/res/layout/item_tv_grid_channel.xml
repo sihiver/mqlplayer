@@ -3,7 +3,6 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:focusable="true"
-    android:focusableInTouchMode="true"
     android:foreground="@drawable/bg_channel_card_selector">
 
     <LinearLayout

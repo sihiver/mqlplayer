@@ -25,19 +25,9 @@ class TvChannelGridAdapter(
     private var channels: List<Channel> = emptyList()
 
     fun submitList(newChannels: List<Channel>) {
-        val diffCallback = object : DiffUtil.Callback() {
-            override fun getOldListSize() = channels.size
-            override fun getNewListSize() = newChannels.size
-            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-                return channels[oldItemPosition].id == newChannels[newItemPosition].id
-            }
-            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-                return channels[oldItemPosition] == newChannels[newItemPosition]
-            }
-        }
-        val diffResult = DiffUtil.calculateDiff(diffCallback)
+        if (this.channels === newChannels) return
         channels = newChannels
-        diffResult.dispatchUpdatesTo(this)
+        notifyDataSetChanged()
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChannelViewHolder {
@@ -85,8 +75,37 @@ class TvChannelGridAdapter(
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     when (keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (isFirstRow && onNavigateUpFromFirstRow != null) {
-                                onNavigateUpFromFirstRow.invoke()
+                            if (isFirstRow) {
+                                if (onNavigateUpFromFirstRow != null) {
+                                    onNavigateUpFromFirstRow.invoke()
+                                    return@setOnKeyListener true
+                                }
+                            } else {
+                                val rv = itemView.parent as? RecyclerView
+                                val targetPos = position - columns
+                                if (rv != null && targetPos >= 0) {
+                                    val targetView = rv.layoutManager?.findViewByPosition(targetPos)
+                                    if (targetView != null) {
+                                        targetView.requestFocus()
+                                    } else {
+                                        rv.scrollToPosition(targetPos)
+                                        rv.post { rv.layoutManager?.findViewByPosition(targetPos)?.requestFocus() }
+                                    }
+                                    return@setOnKeyListener true
+                                }
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            val rv = itemView.parent as? RecyclerView
+                            val targetPos = position + columns
+                            if (rv != null && targetPos < itemCount) {
+                                val targetView = rv.layoutManager?.findViewByPosition(targetPos)
+                                if (targetView != null) {
+                                    targetView.requestFocus()
+                                } else {
+                                    rv.scrollToPosition(targetPos)
+                                    rv.post { rv.layoutManager?.findViewByPosition(targetPos)?.requestFocus() }
+                                }
                                 return@setOnKeyListener true
                             }
                         }
