@@ -2069,18 +2069,50 @@ fun MovieChannelsScreen(
         channels.filter { it.category.contains("movie", ignoreCase = true) }
     }
 
-    LiveStyleCategoryGridScreen(
-        channelPool = moviePool,
-        reloadGeneration = refreshKey,
-        channelsRevision = channelsRevision,
-        onPlaylistRefreshFinished = { refreshKey++ },
-        onChannelClick = onChannelClick,
-        headerSearchFocusRequester = headerSearchFocusRequester,
-        headerRefreshFocusRequester = headerRefreshFocusRequester,
-        headerFavoritesFocusRequester = headerFavoritesFocusRequester,
-        gridEntryFocusRequester = gridEntryFocusRequester,
-        singleSectionTitle = "Movie",
-    )
+    if (moviePool.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0A1828)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Movie,
+                    contentDescription = null,
+                    tint = Color.Gray.copy(alpha = 0.5f),
+                    modifier = Modifier.size(80.dp)
+                )
+                Material3Text(
+                    text = "Tidak ada saluran Movie tersedia.",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Material3Text(
+                    text = "Pastikan playlist Anda memiliki channel dengan kategori 'Movie'.",
+                    color = Color.Gray,
+                    fontSize = 14.sp
+                )
+            }
+        }
+    } else {
+        LiveStyleCategoryGridScreen(
+            channelPool = moviePool,
+            reloadGeneration = refreshKey,
+            channelsRevision = channelsRevision,
+            onPlaylistRefreshFinished = { refreshKey++ },
+            onChannelClick = onChannelClick,
+            headerSearchFocusRequester = headerSearchFocusRequester,
+            headerRefreshFocusRequester = headerRefreshFocusRequester,
+            headerFavoritesFocusRequester = headerFavoritesFocusRequester,
+            gridEntryFocusRequester = gridEntryFocusRequester,
+            singleSectionTitle = "Movie",
+        )
+    }
 }
 
 @Composable
