@@ -612,15 +612,12 @@ class PlayerActivityVLC : ComponentActivity() {
             val options = arrayListOf(
                 "--aout=opensles",
                 "--audio-time-stretch",
-                "-vvv",
                 "--avcodec-skiploopfilter=1",
                 "--avcodec-skip-frame=0",
                 "--avcodec-skip-idct=0",
                 "--network-caching=1500",
                 "--live-caching=1500",
                 "--file-caching=1500",
-                "--clock-jitter=0",
-                "--clock-synchro=0",
                 "--drop-late-frames",
                 "--skip-frames",
                 avcodecHwOptionForAcceleration(settings.acceleration)

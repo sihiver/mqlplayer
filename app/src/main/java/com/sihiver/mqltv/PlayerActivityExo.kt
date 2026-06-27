@@ -82,6 +82,7 @@ class PlayerActivityExo : ComponentActivity() {
     private lateinit var channelListLauncher: ActivityResultLauncher<Intent>
 
     private var expiryWatcherJob: Job? = null
+    private var forceSwDecoderFallback = false
 
     private var isClosingPlayer: Boolean = false
     private var isReleasingPlayer: Boolean = false
@@ -588,7 +589,11 @@ class PlayerActivityExo : ComponentActivity() {
     private fun setupPlayerWithChannel(channel: Channel) {
         try {
             val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
-            val accelerationSetting = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
+            val accelerationSetting = if (forceSwDecoderFallback) {
+                "SW (Software)"
+            } else {
+                prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
+            }
 
             val resolved = DrmPlaybackHelper.resolveChannelForPlayback(channel)
 
@@ -723,8 +728,8 @@ class PlayerActivityExo : ComponentActivity() {
                                 val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
                                 val accelerationSetting = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
                                 if (accelerationSetting.contains("HW")) {
-                                    Log.w("PlayerActivityExo", "Codec/AudioTrack error detected ($accelerationSetting), switching to SW Software decoder fallback.")
-                                    prefs.edit().putString("acceleration", "SW (Software)").apply()
+                                    Log.w("PlayerActivityExo", "Codec/AudioTrack error detected ($accelerationSetting), switching to SW Software decoder fallback (transient).")
+                                    forceSwDecoderFallback = true
                                     runOnUiThread {
                                         android.widget.Toast.makeText(
                                             this@PlayerActivityExo,
@@ -953,10 +958,12 @@ class PlayerActivityExo : ComponentActivity() {
             presenceManager.stopHeartbeat()
 
             // DRM & header HTTP berbeda per channel — rebuild player (bukan hanya ganti MediaItem).
-            releasePlayer()
-            initializePlayer()
-
-            Log.d("PlayerActivityExo", "Channel switched successfully (player rebuilt)")
+            // Reset transient SW fallback when switching channel
+                                         forceSwDecoderFallback = false
+                                         releasePlayer()
+                                         initializePlayer()
+                                         
+                                         Log.d("PlayerActivityExo", "Channel switched successfully (player rebuilt)")
             
         } catch (e: IllegalStateException) {
             Log.e("PlayerActivityExo", "Player state error when switching channel", e)

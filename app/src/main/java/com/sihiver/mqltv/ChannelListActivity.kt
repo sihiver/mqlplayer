@@ -185,7 +185,7 @@ class ChannelListActivity : ComponentActivity() {
             .map { it.category.trim() }
             .filter { it.isNotEmpty() }
             .distinctBy { it.lowercase(Locale.ROOT) }
-            .filterNot { it.contains("movie", ignoreCase = true) }
+            .filterNot { it.contains("movie", ignoreCase = true) || it.contains("radio", ignoreCase = true) }
 
         val priorityLabels = listOf("Local", "Sports")
         val usedLower = mutableSetOf<String>()

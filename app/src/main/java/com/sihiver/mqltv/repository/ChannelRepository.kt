@@ -259,7 +259,9 @@ object ChannelRepository {
      * (dari grid atau setelah pilih channel dari overlay).
      */
     fun getChannelsOrderedForActiveLiveTab(context: Context): List<Channel> {
-        val all = getAllChannels()
+        val all = getAllChannels().filterNot {
+            it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
+        }
         val tab = peekLastLiveGridTabWhenOpeningPlayer(context)?.trim().orEmpty()
         if (tab.isEmpty() || tab.equals("ALL_CHANNELS", ignoreCase = true)) {
             return sortLiveChannelsLocalSportsFirst(all)
@@ -274,7 +276,7 @@ object ChannelRepository {
             .map { it.category.trim() }
             .filter { it.isNotEmpty() }
             .distinctBy { it.lowercase(Locale.getDefault()) }
-            .filterNot { it.contains("movie", ignoreCase = true) }
+            .filterNot { it.contains("movie", ignoreCase = true) || it.contains("radio", ignoreCase = true) }
         val ordered = prioritizeLiveCategoryTabOrder(categories)
         return buildList {
             add("all")
@@ -285,12 +287,18 @@ object ChannelRepository {
     }
 
     fun getFilteredChannelsForOverlayCategoryKey(selectedKey: String): List<Channel> {
-        val allChannels = getAllChannels()
-        val favorites = getFavorites()
+        val allChannels = getAllChannels().filterNot {
+            it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
+        }
+        val favorites = getFavorites().filterNot {
+            it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
+        }
         return when (selectedKey) {
             "all" -> sortLiveChannelsLocalSportsFirst(allChannels)
             "favorites" -> favorites
-            "recent" -> getRecentlyWatched()
+            "recent" -> getRecentlyWatched().filterNot {
+                it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
+            }
             else -> allChannels.filter { ch ->
                 ch.category.trim().equals(selectedKey, ignoreCase = true)
             }
