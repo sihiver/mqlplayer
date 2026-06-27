@@ -1,10 +1,12 @@
 package com.sihiver.mqltv
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -41,6 +43,13 @@ class ChannelListActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val baseCallback = window.callback
+        window.callback = object : Window.Callback by baseCallback {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                return if (handlePlayerKeyEvent(event)) true else baseCallback.dispatchKeyEvent(event)
+            }
+        }
 
         val isTvDevice = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 
@@ -112,8 +121,8 @@ class ChannelListActivity : ComponentActivity() {
         setContentView(root)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val consumed = handlePlayerChannelListKeyEvent(
+    private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
+        return handlePlayerChannelListKeyEvent(
             event = event,
             currentChannelId = currentChannelId,
             nav = PlayerChannelListNavState(
@@ -125,7 +134,6 @@ class ChannelListActivity : ComponentActivity() {
             ),
             onPlayChannel = { ch -> returnResult(ch) },
         )
-        return if (consumed) true else super.dispatchKeyEvent(event)
     }
 
     private fun returnResult(channel: Channel) {

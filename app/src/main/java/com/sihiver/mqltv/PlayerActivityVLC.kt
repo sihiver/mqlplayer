@@ -1,6 +1,6 @@
 package com.sihiver.mqltv
 
-import android.content.pm.ActivityInfo
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -8,8 +8,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -39,6 +41,8 @@ import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
+import com.sihiver.mqltv.tv.TvHomeRecommendations
+import com.sihiver.mqltv.playback.VideoDisplayHelper
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,6 +51,7 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
+import kotlin.time.Duration.Companion.milliseconds
 
 class PlayerActivityVLC : ComponentActivity() {
 
@@ -128,7 +133,7 @@ class PlayerActivityVLC : ComponentActivity() {
                     return@launch
                 }
 
-                delay(30_000)
+                delay(30_000.milliseconds)
             }
         }
     }
@@ -170,7 +175,7 @@ class PlayerActivityVLC : ComponentActivity() {
 
                 val idleFor = SystemClock.elapsedRealtime() - lastUserInteractionAtMs
                 if (idleFor >= timeout) {
-                    android.util.Log.d(
+                    Log.d(
                         "PlayerActivityVLC",
                         "Idle timeout reached (${timeout}ms), closing player"
                     )
@@ -197,7 +202,7 @@ class PlayerActivityVLC : ComponentActivity() {
 
     private fun closePlayerAndFinish(reason: String) {
         // Important for VLC: release/detach BEFORE the Surface is torn down, otherwise libVLC can crash.
-        android.util.Log.d("PlayerActivityVLC", "Closing player (reason=$reason)")
+        Log.d("PlayerActivityVLC", "Closing player (reason=$reason)")
         
         // Send offline presence
         presenceManager.sendOfflinePresence()
@@ -209,7 +214,7 @@ class PlayerActivityVLC : ComponentActivity() {
         try {
             releasePlayer()
         } catch (e: Exception) {
-            android.util.Log.w("PlayerActivityVLC", "releasePlayer failed during close", e)
+            Log.w("PlayerActivityVLC", "releasePlayer failed during close", e)
         }
         finish()
     }
@@ -306,7 +311,7 @@ class PlayerActivityVLC : ComponentActivity() {
     }
 
     override fun onUserLeaveHint() {
-        com.sihiver.mqltv.tv.TvHomeRecommendations.syncForLauncherRefreshBlocking(applicationContext)
+        TvHomeRecommendations.syncForLauncherRefreshBlocking(applicationContext)
         super.onUserLeaveHint()
     }
 
@@ -353,7 +358,7 @@ class PlayerActivityVLC : ComponentActivity() {
         try {
             media.setHWDecoderEnabled(enabled, force)
         } catch (e: Exception) {
-            android.util.Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
+            Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
         }
     }
 
@@ -384,7 +389,7 @@ class PlayerActivityVLC : ComponentActivity() {
         videoWidth: Int = 0,
         videoHeight: Int = 0,
     ) {
-        val effective = com.sihiver.mqltv.playback.VideoDisplayHelper.effectiveAspectRatioSetting(
+        val effective = VideoDisplayHelper.effectiveAspectRatioSetting(
             aspectRatioSetting,
             videoWidth,
             videoHeight,
@@ -424,7 +429,14 @@ class PlayerActivityVLC : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        android.util.Log.d("PlayerActivityVLC", "onCreate - using VLC player")
+        val baseCallback = window.callback
+        window.callback = object : Window.Callback by baseCallback {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                return if (handlePlayerKeyEvent(event)) true else baseCallback.dispatchKeyEvent(event)
+            }
+        }
+        
+        Log.d("PlayerActivityVLC", "onCreate - using VLC player")
         
         // Initialize presence manager for tracking user online/offline status
         presenceManager = PresenceManager(this)
@@ -548,7 +560,7 @@ class PlayerActivityVLC : ComponentActivity() {
             val ch = try {
                 ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityVLC, channelId)
             } catch (e: Exception) {
-                android.util.Log.e("PlayerActivityVLC", "Error fetching stream info", e)
+                Log.e("PlayerActivityVLC", "Error fetching stream info", e)
                 null
             }
             if (ch == null) {
@@ -566,7 +578,7 @@ class PlayerActivityVLC : ComponentActivity() {
         try {
             val settings = readVideoSettings()
             
-            android.util.Log.d("PlayerActivityVLC", "Playing: ${ch.name}, URL: ${ch.url}")
+            Log.d("PlayerActivityVLC", "Playing: ${ch.name}, URL: ${ch.url}")
             currentChannelName.value = ch.name
 
             // Semua jalur putar (grid, overlay, nomor, CH±) lewat initializePlayer
@@ -605,13 +617,13 @@ class PlayerActivityVLC : ComponentActivity() {
                 setEventListener { event ->
                     when (event.type) {
                         MediaPlayer.Event.Playing -> {
-                            android.util.Log.d("PlayerActivityVLC", "Event: Playing")
+                            Log.d("PlayerActivityVLC", "Event: Playing")
                             bufferingPercent.value = 100f
                             // Start heartbeat when playback is playing
                             presenceManager.startHeartbeat()
                         }
                         MediaPlayer.Event.Paused -> {
-                            android.util.Log.d("PlayerActivityVLC", "Event: Paused")
+                            Log.d("PlayerActivityVLC", "Event: Paused")
                         }
                         MediaPlayer.Event.Buffering -> {
                             val percent = event.buffering
@@ -621,24 +633,24 @@ class PlayerActivityVLC : ComponentActivity() {
                             }
                         }
                         MediaPlayer.Event.Opening -> {
-                            android.util.Log.d("PlayerActivityVLC", "Event: Opening")
+                            Log.d("PlayerActivityVLC", "Event: Opening")
                             isBuffering.value = true
                             bufferingPercent.value = 0f
                         }
                         MediaPlayer.Event.Stopped -> {
-                            android.util.Log.d("PlayerActivityVLC", "Event: Stopped")
+                            Log.d("PlayerActivityVLC", "Event: Stopped")
                             isBuffering.value = false
                             // Stop heartbeat when playback stops
                             presenceManager.stopHeartbeat()
                         }
                         MediaPlayer.Event.EndReached -> {
-                            android.util.Log.d("PlayerActivityVLC", "Event: EndReached")
+                            Log.d("PlayerActivityVLC", "Event: EndReached")
                             isBuffering.value = false
                             // Stop heartbeat when playback ends
                             presenceManager.stopHeartbeat()
                         }
                         MediaPlayer.Event.Vout -> {
-                            android.util.Log.d("PlayerActivityVLC", "Event: Vout count=${event.voutCount}")
+                            Log.d("PlayerActivityVLC", "Event: Vout count=${event.voutCount}")
                             if (event.voutCount > 0) {
                                 val vw = vlcPlayer?.let { p ->
                                     try {
@@ -659,7 +671,7 @@ class PlayerActivityVLC : ComponentActivity() {
                                 }
                                 if (!isVideoReady.value) {
                                     isVideoReady.value = true
-                                    android.util.Log.d("PlayerActivityVLC", "Video ready")
+                                    Log.d("PlayerActivityVLC", "Video ready")
                                     isBuffering.value = false
                                 }
                             }
@@ -672,7 +684,7 @@ class PlayerActivityVLC : ComponentActivity() {
                             }
                         }
                         MediaPlayer.Event.EncounteredError -> {
-                            android.util.Log.e("PlayerActivityVLC", "Event: Error")
+                            Log.e("PlayerActivityVLC", "Event: Error")
                             isBuffering.value = false
                             // Stop heartbeat on error
                             presenceManager.stopHeartbeat()
@@ -709,10 +721,10 @@ class PlayerActivityVLC : ComponentActivity() {
             applyAspectRatioSetting(vlcPlayer, settings.aspectRatio)
             vlcPlayer?.play()
             
-            android.util.Log.d("PlayerActivityVLC", "Video playing with full audio")
+            Log.d("PlayerActivityVLC", "Video playing with full audio")
             
         } catch (e: Exception) {
-            android.util.Log.e("PlayerActivityVLC", "Error initializing player", e)
+            Log.e("PlayerActivityVLC", "Error initializing player", e)
             android.widget.Toast.makeText(this, "Error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
@@ -741,18 +753,18 @@ class PlayerActivityVLC : ComponentActivity() {
             // Reset saved audio track
             savedAudioTrack = -1
         } catch (e: Exception) {
-            android.util.Log.e("PlayerActivityVLC", "Error releasing player", e)
+            Log.e("PlayerActivityVLC", "Error releasing player", e)
         } finally {
             isReleasingPlayer = false
         }
     }
     
     private fun playChannel(ch: Channel) {
-        android.util.Log.d("PlayerActivityVLC", "playChannel called: ${ch.name}, URL: ${ch.url}")
+        Log.d("PlayerActivityVLC", "playChannel called: ${ch.name}, URL: ${ch.url}")
         
         // Cegah double call
         if (isChangingChannel) {
-            android.util.Log.d("PlayerActivityVLC", "Already changing channel, ignoring")
+            Log.d("PlayerActivityVLC", "Already changing channel, ignoring")
             return
         }
         isChangingChannel = true
@@ -788,7 +800,7 @@ class PlayerActivityVLC : ComponentActivity() {
             libVLC?.release()
             libVLC = null
         } catch (e: Exception) {
-            android.util.Log.e("PlayerActivityVLC", "Error stopping player", e)
+            Log.e("PlayerActivityVLC", "Error stopping player", e)
         }
         
         // Delay lalu init baru
@@ -800,16 +812,16 @@ class PlayerActivityVLC : ComponentActivity() {
     
     // Direct play untuk D-pad - sama seperti playChannel, full reinit
     private fun playChannelDirect(ch: Channel) {
-        android.util.Log.d("PlayerActivityVLC", "playChannelDirect called: ${ch.name}, URL: ${ch.url}")
+        Log.d("PlayerActivityVLC", "playChannelDirect called: ${ch.name}, URL: ${ch.url}")
 
         if (ch.id == channelId) {
-            android.util.Log.d("PlayerActivityVLC", "Already on ${ch.name}, skip switch")
+            Log.d("PlayerActivityVLC", "Already on ${ch.name}, skip switch")
             return
         }
 
         // Cegah double call
         if (isChangingChannel) {
-            android.util.Log.d("PlayerActivityVLC", "Already changing channel, ignoring")
+            Log.d("PlayerActivityVLC", "Already changing channel, ignoring")
             return
         }
         isChangingChannel = true
@@ -845,7 +857,7 @@ class PlayerActivityVLC : ComponentActivity() {
             libVLC?.release()
             libVLC = null
         } catch (e: Exception) {
-            android.util.Log.e("PlayerActivityVLC", "Error stopping player", e)
+            Log.e("PlayerActivityVLC", "Error stopping player", e)
         }
         
         // Delay lalu init baru
@@ -855,13 +867,8 @@ class PlayerActivityVLC : ComponentActivity() {
         }, 300)
     }
     
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
-
-        // Allow BACK button to work normally (for mobile)
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            return super.dispatchKeyEvent(event)
-        }
 
         if (event.action == KeyEvent.ACTION_DOWN) {
             val digit = digitFromKeyCode(keyCode)
@@ -878,8 +885,7 @@ class PlayerActivityVLC : ComponentActivity() {
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_A,
             KeyEvent.KEYCODE_MENU,
-            KeyEvent.KEYCODE_DPAD_LEFT,
-            23 -> {
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     // If user is typing a number, confirm it instead of opening list.
                     if (numericChannelInput.isNotEmpty()) {
@@ -892,7 +898,7 @@ class PlayerActivityVLC : ComponentActivity() {
             }
         }
 
-        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        if (event.action != KeyEvent.ACTION_DOWN) return false
 
         val orderedChannels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
         val currentIndex = orderedChannels.indexOfFirst { it.id == channelId }
@@ -910,7 +916,7 @@ class PlayerActivityVLC : ComponentActivity() {
             }
         }
 
-        return super.dispatchKeyEvent(event)
+        return false
     }
     
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

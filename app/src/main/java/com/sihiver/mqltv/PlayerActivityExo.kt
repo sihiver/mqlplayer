@@ -1,15 +1,15 @@
 package com.sihiver.mqltv
 
-import android.content.Context
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.result.ActivityResultLauncher
@@ -24,6 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,18 +41,20 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
-import kotlinx.coroutines.runBlocking
 import com.sihiver.mqltv.service.PresenceManager
+import com.sihiver.mqltv.playback.VideoDisplayHelper
+import com.sihiver.mqltv.tv.TvHomeRecommendations
+import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(UnstableApi::class)
 class PlayerActivityExo : ComponentActivity() {
@@ -63,7 +66,7 @@ class PlayerActivityExo : ComponentActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var playerView: PlayerView? = null
     private var channelId: Int = -1
-    private var currentChannelIndex = mutableStateOf(0)
+    private val currentChannelIndex = mutableIntStateOf(0)
     private val numericInputDisplay = mutableStateOf("")
     private val uiHandler = Handler(Looper.getMainLooper())
 
@@ -123,7 +126,7 @@ class PlayerActivityExo : ComponentActivity() {
                     return@launch
                 }
 
-                delay(30_000)
+                delay(30_000.milliseconds)
             }
         }
     }
@@ -134,7 +137,7 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun readIdleCloseTimeoutMs(): Long {
-        val prefs = getSharedPreferences("video_settings", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
         val minutes = prefs.getInt("idle_close_minutes", -1)
         if (minutes >= 0) {
             if (minutes <= 0) return 0L
@@ -165,7 +168,7 @@ class PlayerActivityExo : ComponentActivity() {
 
                 val idleFor = SystemClock.elapsedRealtime() - lastUserInteractionAtMs
                 if (idleFor >= timeout) {
-                    android.util.Log.d(
+                    Log.d(
                         "PlayerActivityExo",
                         "Idle timeout reached (${timeout}ms), closing player"
                     )
@@ -267,10 +270,17 @@ class PlayerActivityExo : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        android.util.Log.d("PlayerActivityExo", "onCreate - using ExoPlayer with FFmpeg extension")
+        val baseCallback = window.callback
+        window.callback = object : Window.Callback by baseCallback {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                return if (handlePlayerKeyEvent(event)) true else baseCallback.dispatchKeyEvent(event)
+            }
+        }
+
+        Log.d("PlayerActivityExo", "onCreate - using ExoPlayer with FFmpeg extension")
         
         // Load video settings
-        val prefs = getSharedPreferences("video_settings", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
         val accelerationSetting = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
         
         // Apply hardware acceleration based on settings
@@ -309,7 +319,7 @@ class PlayerActivityExo : ComponentActivity() {
         // Handle back button
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                android.util.Log.d("PlayerActivityExo", "Back pressed")
+                Log.d("PlayerActivityExo", "Back pressed")
                 closePlayerAndFinish("back")
             }
         })
@@ -335,7 +345,7 @@ class PlayerActivityExo : ComponentActivity() {
 
         // Get channel ID from intent (termasuk deep link dari beranda Android TV)
         channelId = resolveChannelIdFromIntent(intent)
-        android.util.Log.d("PlayerActivityExo", "Received channel ID: $channelId")
+        Log.d("PlayerActivityExo", "Received channel ID: $channelId")
 
         channelListLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK && result.data != null) {
@@ -366,7 +376,7 @@ class PlayerActivityExo : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
 
-            resizeMode = com.sihiver.mqltv.playback.VideoDisplayHelper.exoResizeMode(
+            resizeMode = VideoDisplayHelper.exoResizeMode(
                 prefs.getString("aspect_ratio", "Fit") ?: "Fit",
             )
 
@@ -425,7 +435,7 @@ class PlayerActivityExo : ComponentActivity() {
                 View.SYSTEM_UI_FLAG_VISIBLE
             }
         } catch (e: Exception) {
-            android.util.Log.w("PlayerActivityExo", "Failed to hide system UI: ${e.message}")
+            Log.w("PlayerActivityExo", "Failed to hide system UI: ${e.message}")
         }
     }
 
@@ -435,7 +445,7 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     override fun onUserLeaveHint() {
-        com.sihiver.mqltv.tv.TvHomeRecommendations.syncForLauncherRefreshBlocking(applicationContext)
+        TvHomeRecommendations.syncForLauncherRefreshBlocking(applicationContext)
         super.onUserLeaveHint()
     }
 
@@ -466,13 +476,8 @@ class PlayerActivityExo : ComponentActivity() {
         releasePlayer()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
-
-        // Allow BACK button to work normally (for mobile)
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            return super.dispatchKeyEvent(event)
-        }
 
         if (event.action == KeyEvent.ACTION_DOWN) {
             val digit = digitFromKeyCode(keyCode)
@@ -489,8 +494,7 @@ class PlayerActivityExo : ComponentActivity() {
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_A,
             KeyEvent.KEYCODE_MENU,
-            KeyEvent.KEYCODE_DPAD_LEFT,
-            23 -> {
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     // If user is typing a number, confirm it instead of opening list.
                     if (numericChannelInput.isNotEmpty()) {
@@ -503,7 +507,7 @@ class PlayerActivityExo : ComponentActivity() {
             }
         }
 
-        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        if (event.action != KeyEvent.ACTION_DOWN) return false
 
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
@@ -516,7 +520,7 @@ class PlayerActivityExo : ComponentActivity() {
             }
         }
 
-        return super.dispatchKeyEvent(event)
+        return false
     }
 
     private fun updatePlayerViewResizeMode(
@@ -525,9 +529,9 @@ class PlayerActivityExo : ComponentActivity() {
         pixelAspectRatio: Float = 1f,
     ) {
         val view = playerView ?: return
-        val prefs = getSharedPreferences("video_settings", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
         val aspectSetting = prefs.getString("aspect_ratio", "Fit") ?: "Fit"
-        view.resizeMode = com.sihiver.mqltv.playback.VideoDisplayHelper.exoResizeMode(
+        view.resizeMode = VideoDisplayHelper.exoResizeMode(
             aspectSetting,
             videoWidth,
             videoHeight,
@@ -542,12 +546,12 @@ class PlayerActivityExo : ComponentActivity() {
             val resolved = try {
                 ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityExo, channelId)
             } catch (e: Exception) {
-                android.util.Log.e("PlayerActivityExo", "Error fetching stream info", e)
+                Log.e("PlayerActivityExo", "Error fetching stream info", e)
                 null
             }
 
             if (resolved == null) {
-                android.util.Log.e("PlayerActivityExo", "Channel stream info fetch failed or null for ID: $channelId")
+                Log.e("PlayerActivityExo", "Channel stream info fetch failed or null for ID: $channelId")
                 android.widget.Toast.makeText(this@PlayerActivityExo, "Gagal memuat channel", android.widget.Toast.LENGTH_SHORT).show()
                 finish()
                 return@launch
@@ -559,22 +563,22 @@ class PlayerActivityExo : ComponentActivity() {
 
     private fun setupPlayerWithChannel(channel: Channel) {
         try {
-            val prefs = getSharedPreferences("video_settings", Context.MODE_PRIVATE)
+            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
             val accelerationSetting = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
 
-            val resolved = com.sihiver.mqltv.playback.DrmPlaybackHelper.resolveChannelForPlayback(channel)
+            val resolved = DrmPlaybackHelper.resolveChannelForPlayback(channel)
 
             // Semua jalur putar (grid, overlay daftar channel, nomor, CH±) lewat sini
             ChannelRepository.addToRecentlyWatched(this, resolved.id)
 
-            android.util.Log.d(
+            Log.d(
                 "PlayerActivityExo",
                 "Playing channel: ${resolved.name}, URL: ${resolved.url}, DRM: ${resolved.drmLicenseUrl.take(80).ifBlank { "(kosong)" }}",
             )
 
-            val effectiveDrm = com.sihiver.mqltv.playback.DrmPlaybackHelper
+            val effectiveDrm = DrmPlaybackHelper
                 .sanitizeForPlayback(resolved.drmLicenseUrl)
-            val httpFactory = com.sihiver.mqltv.playback.DrmPlaybackHelper
+            val httpFactory = DrmPlaybackHelper
                 .createHttpDataSourceFactory(effectiveDrm)
             val dataSourceFactory = androidx.media3.datasource.DefaultDataSource.Factory(this, httpFactory)
 
@@ -593,13 +597,13 @@ class PlayerActivityExo : ComponentActivity() {
                 }
                 setExtensionRendererMode(extensionMode)
 
-                android.util.Log.d(
+                Log.d(
                     "PlayerActivityExo",
                     "Video acceleration=$accelerationSetting, extensionRendererMode=$extensionMode"
                 )
             }
 
-            val drmSessionManager = com.sihiver.mqltv.playback.DrmPlaybackHelper
+            val drmSessionManager = DrmPlaybackHelper
                 .createDrmSessionManager(effectiveDrm)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(this)
@@ -653,16 +657,20 @@ class PlayerActivityExo : ComponentActivity() {
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             when (playbackState) {
+                                Player.STATE_IDLE -> {
+                                    Log.d("PlayerActivityExo", "Player idle")
+                                    presenceManager.stopHeartbeat()
+                                }
                                 Player.STATE_READY -> {
-                                    android.util.Log.d("PlayerActivityExo", "Player ready")
+                                    Log.d("PlayerActivityExo", "Player ready")
                                     // Start heartbeat when playback is ready
                                     presenceManager.startHeartbeat()
                                 }
                                 Player.STATE_BUFFERING -> {
-                                    android.util.Log.d("PlayerActivityExo", "Buffering...")
+                                    Log.d("PlayerActivityExo", "Buffering...")
                                 }
                                 Player.STATE_ENDED -> {
-                                    android.util.Log.d("PlayerActivityExo", "Playback ended")
+                                    Log.d("PlayerActivityExo", "Playback ended")
                                     // Stop heartbeat when playback ends
                                     presenceManager.stopHeartbeat()
                                 }
@@ -670,9 +678,9 @@ class PlayerActivityExo : ComponentActivity() {
                         }
                         
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                            android.util.Log.e("PlayerActivityExo", "Player error: ${error.message}", error)
-                            android.util.Log.e("PlayerActivityExo", "Error code: ${error.errorCode}")
-                            android.util.Log.e("PlayerActivityExo", "Error cause: ${error.cause?.message}")
+                            Log.e("PlayerActivityExo", "Player error: ${error.message}", error)
+                            Log.e("PlayerActivityExo", "Error code: ${error.errorCode}")
+                            Log.e("PlayerActivityExo", "Error cause: ${error.cause?.message}")
                             
                             val ch = ChannelRepository.getChannelById(channelId)
                             val channelName = ch?.name ?: "Unknown"
@@ -680,7 +688,7 @@ class PlayerActivityExo : ComponentActivity() {
                             // Log full error stack for DRM debugging
                             var currentError: Throwable? = error
                             while (currentError != null) {
-                                android.util.Log.e("PlayerActivityExo", "  -> ${currentError.javaClass.simpleName}: ${currentError.message}")
+                                Log.e("PlayerActivityExo", "  -> ${currentError.javaClass.simpleName}: ${currentError.message}")
                                 currentError = currentError.cause
                             }
                             
@@ -701,7 +709,7 @@ class PlayerActivityExo : ComponentActivity() {
                                     else -> "✗ DRM Source Error:\n${errorMsg.take(120)}"
                                 }
                                 
-                                android.util.Log.e("PlayerActivityExo", "DRM error details: $errorMsg")
+                                Log.e("PlayerActivityExo", "DRM error details: $errorMsg")
                                 
                                 runOnUiThread {
                                     android.widget.Toast.makeText(
@@ -730,7 +738,7 @@ class PlayerActivityExo : ComponentActivity() {
                             
                             // Handle decoder errors specifically
                             if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) {
-                                android.util.Log.e("PlayerActivityExo", "Decoder init failed for channel: $channelName")
+                                Log.e("PlayerActivityExo", "Decoder init failed for channel: $channelName")
                                 
                                 runOnUiThread {
                                     android.widget.Toast.makeText(
@@ -745,11 +753,11 @@ class PlayerActivityExo : ComponentActivity() {
                                         exoPlayer?.clearMediaItems()
                                         
                                         // Small delay before showing list
-                                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                        Handler(Looper.getMainLooper()).postDelayed({
                                             openChannelList()
                                         }, 500)
                                     } catch (e: Exception) {
-                                        android.util.Log.e("PlayerActivityExo", "Error clearing player state", e)
+                                        Log.e("PlayerActivityExo", "Error clearing player state", e)
                                         openChannelList()
                                     }
                                 }
@@ -798,10 +806,10 @@ class PlayerActivityExo : ComponentActivity() {
             exoPlayer?.setMediaItem(mediaItem)
             exoPlayer?.prepare()
             
-            android.util.Log.d("PlayerActivityExo", "ExoPlayer initialized with FFmpeg support")
+            Log.d("PlayerActivityExo", "ExoPlayer initialized with FFmpeg support")
             
         } catch (e: Exception) {
-            android.util.Log.e("PlayerActivityExo", "Error initializing player", e)
+            Log.e("PlayerActivityExo", "Error initializing player", e)
             android.widget.Toast.makeText(
                 this,
                 "Error initializing player: ${e.message}",
@@ -816,7 +824,7 @@ class PlayerActivityExo : ComponentActivity() {
         val player = exoPlayer ?: return
         isReleasingPlayer = true
 
-        android.util.Log.d("PlayerActivityExo", "Releasing ExoPlayer")
+        Log.d("PlayerActivityExo", "Releasing ExoPlayer")
         try {
             try {
                 // Detach view first so Surface teardown happens cleanly.
@@ -834,7 +842,7 @@ class PlayerActivityExo : ComponentActivity() {
             // Release player resources
             player.release()
         } catch (e: Exception) {
-            android.util.Log.e("PlayerActivityExo", "Error releasing player: ${e.message}", e)
+            Log.e("PlayerActivityExo", "Error releasing player: ${e.message}", e)
         } finally {
             exoPlayer = null
             isReleasingPlayer = false
@@ -846,7 +854,7 @@ class PlayerActivityExo : ComponentActivity() {
         if (isFinishing || isDestroyed) return
         isClosingPlayer = true
 
-        android.util.Log.d("PlayerActivityExo", "Closing player & finishing (reason=$reason)")
+        Log.d("PlayerActivityExo", "Closing player & finishing (reason=$reason)")
         
         // Send offline presence
         presenceManager.sendOfflinePresence()
@@ -880,19 +888,19 @@ class PlayerActivityExo : ComponentActivity() {
     
     private fun switchChannel(channel: Channel) {
         if (channel.id == channelId) {
-            android.util.Log.d("PlayerActivityExo", "Already on ${channel.name}, skip switch")
+            Log.d("PlayerActivityExo", "Already on ${channel.name}, skip switch")
             return
         }
         try {
             channelId = channel.id
-            currentChannelIndex.value =
+            currentChannelIndex.intValue =
                 ChannelRepository.getChannelsOrderedForActiveLiveTab(this).indexOfFirst { it.id == channelId }
             
-            android.util.Log.d("PlayerActivityExo", "Switching to channel: ${channel.name}, URL: ${channel.url}")
+            Log.d("PlayerActivityExo", "Switching to channel: ${channel.name}, URL: ${channel.url}")
             
             // Validate URL
             if (channel.url.isBlank()) {
-                android.util.Log.e("PlayerActivityExo", "Channel URL is empty")
+                Log.e("PlayerActivityExo", "Channel URL is empty")
                 android.widget.Toast.makeText(
                     this,
                     "URL channel '${channel.name}' kosong.",
@@ -908,24 +916,24 @@ class PlayerActivityExo : ComponentActivity() {
             releasePlayer()
             initializePlayer()
 
-            android.util.Log.d("PlayerActivityExo", "Channel switched successfully (player rebuilt)")
+            Log.d("PlayerActivityExo", "Channel switched successfully (player rebuilt)")
             
         } catch (e: IllegalStateException) {
-            android.util.Log.e("PlayerActivityExo", "Player state error when switching channel", e)
+            Log.e("PlayerActivityExo", "Player state error when switching channel", e)
             android.widget.Toast.makeText(
                 this,
                 "Gagal beralih ke '${channel.name}'. Player dalam kondisi tidak valid.",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         } catch (e: IllegalArgumentException) {
-            android.util.Log.e("PlayerActivityExo", "Invalid URL format", e)
+            Log.e("PlayerActivityExo", "Invalid URL format", e)
             android.widget.Toast.makeText(
                 this,
                 "URL channel '${channel.name}' tidak valid.",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         } catch (e: Exception) {
-            android.util.Log.e("PlayerActivityExo", "Unexpected error switching channel", e)
+            Log.e("PlayerActivityExo", "Unexpected error switching channel", e)
             android.widget.Toast.makeText(
                 this,
                 "Error beralih ke '${channel.name}': ${e.message}",
@@ -935,12 +943,12 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun createMediaItem(channel: Channel): MediaItem {
-        return com.sihiver.mqltv.playback.DrmPlaybackHelper.createMediaItem(channel)
+        return DrmPlaybackHelper.createMediaItem(channel)
     }
 
     /** CHANNEL_ID dari extra atau intent URI (kartu program di beranda TV). */
     private fun resolveChannelIdFromIntent(intent: Intent?): Int {
-        var id = intent?.getIntExtra("CHANNEL_ID", -1) ?: -1
+        val id = intent?.getIntExtra("CHANNEL_ID", -1) ?: -1
         if (id > 0) return id
         val dataString = intent?.dataString ?: return -1
         return try {
