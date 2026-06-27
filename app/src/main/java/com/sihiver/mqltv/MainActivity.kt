@@ -643,11 +643,26 @@ class MainActivity : ComponentActivity() {
                                         }
 
                                         // Paksa fokus D-Pad melewati spacer weight antara nav_add dan nav_profile
-                                        // android:nextFocusDown di <include> tidak reliabel — harus di-set programatik.
-                                        val navAdd = findViewById<android.view.View>(R.id.nav_add)
-                                        val navProfile = findViewById<android.view.View>(R.id.nav_profile)
-                                        navAdd.nextFocusDownId = R.id.nav_profile
-                                        navProfile.nextFocusUpId = R.id.nav_add
+                                        // Sekaligus mengunci navigasi atas/bawah agar tidak keluar dari sidebar.
+                                        val navLive     = findViewById<android.view.View>(R.id.nav_live)
+                                        val navMovies   = findViewById<android.view.View>(R.id.nav_movies)
+                                        val navAdd      = findViewById<android.view.View>(R.id.nav_add)
+                                        val navProfile  = findViewById<android.view.View>(R.id.nav_profile)
+                                        val navSettings = findViewById<android.view.View>(R.id.nav_settings)
+
+                                        // Rantai DOWN: live → movies → add → profile → settings → (diam di settings)
+                                        navLive.nextFocusDownId     = R.id.nav_movies
+                                        navMovies.nextFocusDownId   = R.id.nav_add
+                                        navAdd.nextFocusDownId      = R.id.nav_profile
+                                        navProfile.nextFocusDownId  = R.id.nav_settings
+                                        navSettings.nextFocusDownId = R.id.nav_settings  // kunci batas bawah
+
+                                        // Rantai UP: settings → profile → add → movies → live → (diam di live)
+                                        navSettings.nextFocusUpId = R.id.nav_profile
+                                        navProfile.nextFocusUpId  = R.id.nav_add
+                                        navAdd.nextFocusUpId      = R.id.nav_movies
+                                        navMovies.nextFocusUpId   = R.id.nav_live
+                                        navLive.nextFocusUpId     = R.id.nav_live         // kunci batas atas
                                     }
                             },
                             update = { view: android.view.View ->
