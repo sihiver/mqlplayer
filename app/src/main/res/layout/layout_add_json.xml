@@ -36,7 +36,8 @@
                 android:textColor="#FFFFFF"
                 android:background="@drawable/bg_button_selector"
                 android:layout_marginEnd="4dp"
-                android:focusable="true" />
+                android:focusable="true"
+                android:nextFocusLeft="@+id/tab_json" />
 
             <Button
                 android:id="@+id/btn_json_method_paste"
@@ -47,7 +48,8 @@
                 android:textColor="#FFFFFF"
                 android:background="@drawable/bg_button_selector"
                 android:layout_marginHorizontal="4dp"
-                android:focusable="true" />
+                android:focusable="true"
+                android:nextFocusLeft="@+id/tab_json" />
 
             <Button
                 android:id="@+id/btn_json_method_file"
@@ -58,7 +60,8 @@
                 android:textColor="#FFFFFF"
                 android:background="@drawable/bg_button_selector"
                 android:layout_marginStart="4dp"
-                android:focusable="true" />
+                android:focusable="true"
+                android:nextFocusLeft="@+id/tab_json" />
 
         </LinearLayout>
 
@@ -80,7 +83,8 @@
                 android:inputType="textUri"
                 android:focusable="true"
                 android:visibility="visible"
-                android:nextFocusDown="@+id/btn_json_add" />
+                android:nextFocusDown="@+id/btn_json_add"
+                android:nextFocusLeft="@+id/tab_json" />
 
             <EditText
                 android:id="@+id/et_json_paste"
@@ -95,7 +99,8 @@
                 android:inputType="textMultiLine"
                 android:focusable="true"
                 android:visibility="gone"
-                android:nextFocusDown="@+id/btn_json_add" />
+                android:nextFocusDown="@+id/btn_json_add"
+                android:nextFocusLeft="@+id/tab_json" />
 
             <LinearLayout
                 android:id="@+id/ll_json_file"
@@ -113,7 +118,8 @@
                     android:background="@drawable/bg_button_selector"
                     android:paddingHorizontal="24dp"
                     android:focusable="true"
-                    android:nextFocusDown="@+id/btn_json_add" />
+                    android:nextFocusDown="@+id/btn_json_add"
+                    android:nextFocusLeft="@+id/tab_json" />
 
                 <TextView
                     android:id="@+id/tv_json_file_name"
@@ -154,7 +160,8 @@
                 android:background="@drawable/bg_button_selector"
                 android:layout_marginEnd="8dp"
                 android:focusable="true"
-                android:nextFocusDown="@+id/btn_json_cancel" />
+                android:nextFocusDown="@+id/btn_json_cancel"
+                android:nextFocusLeft="@+id/tab_json" />
 
             <Button
                 android:id="@+id/btn_json_add"
@@ -166,7 +173,8 @@
                 android:background="@drawable/bg_button_selector"
                 android:layout_marginStart="8dp"
                 android:focusable="true"
-                android:nextFocusDown="@+id/btn_json_add" />
+                android:nextFocusDown="@+id/btn_json_add"
+                android:nextFocusLeft="@+id/btn_json_cancel" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

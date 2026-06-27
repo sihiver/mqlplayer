@@ -32,7 +32,8 @@
             android:paddingHorizontal="16dp"
             android:layout_marginBottom="16dp"
             android:inputType="text"
-            android:focusable="true" />
+            android:focusable="true"
+            android:nextFocusLeft="@+id/tab_manual" />
 
         <EditText
             android:id="@+id/et_manual_url"
@@ -45,7 +46,8 @@
             android:paddingHorizontal="16dp"
             android:layout_marginBottom="16dp"
             android:inputType="textUri"
-            android:focusable="true" />
+            android:focusable="true"
+            android:nextFocusLeft="@+id/tab_manual" />
 
         <EditText
             android:id="@+id/et_manual_category"
@@ -59,7 +61,8 @@
             android:layout_marginBottom="16dp"
             android:inputType="text"
             android:text="Custom"
-            android:focusable="true" />
+            android:focusable="true"
+            android:nextFocusLeft="@+id/tab_manual" />
 
         <EditText
             android:id="@+id/et_manual_logo"
@@ -72,7 +75,8 @@
             android:paddingHorizontal="16dp"
             android:layout_marginBottom="16dp"
             android:inputType="textUri"
-            android:focusable="true" />
+            android:focusable="true"
+            android:nextFocusLeft="@+id/tab_manual" />
 
         <EditText
             android:id="@+id/et_manual_drm"
@@ -86,7 +90,8 @@
             android:layout_marginBottom="16dp"
             android:inputType="textUri"
             android:focusable="true"
-            android:nextFocusDown="@+id/btn_manual_add" />
+            android:nextFocusDown="@+id/btn_manual_add"
+            android:nextFocusLeft="@+id/tab_manual" />
 
         <Space
             android:layout_width="match_parent"
@@ -109,7 +114,8 @@
                 android:background="@drawable/bg_button_selector"
                 android:layout_marginEnd="8dp"
                 android:focusable="true"
-                android:nextFocusDown="@+id/btn_manual_cancel" />
+                android:nextFocusDown="@+id/btn_manual_cancel"
+                android:nextFocusLeft="@+id/tab_manual" />
 
             <Button
                 android:id="@+id/btn_manual_add"
@@ -121,7 +127,8 @@
                 android:background="@drawable/bg_button_selector"
                 android:layout_marginStart="8dp"
                 android:focusable="true"
-                android:nextFocusDown="@+id/btn_manual_add" />
+                android:nextFocusDown="@+id/btn_manual_add"
+                android:nextFocusLeft="@+id/btn_manual_cancel" />
 
         </LinearLayout>
     </LinearLayout>

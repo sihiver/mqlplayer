@@ -2102,10 +2102,18 @@ private fun setupSettingsUi(
     onLogout: () -> Unit,
     onForceTvModeChanged: (Boolean) -> Unit
 ) {
-    fun setItem(id: Int, title: String, onClick: () -> Unit) {
+    fun setItem(id: Int, title: String, leftFocusId: Int, onClick: () -> Unit) {
         val item = view.findViewById<android.view.View>(id)
         item?.findViewById<android.widget.TextView>(R.id.tv_setting_title)?.text = title
         item?.setOnClickListener { onClick() }
+        // Intercept D-Pad LEFT to force focus to the correct left-pane tab
+        item?.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                && event.action == android.view.KeyEvent.ACTION_DOWN) {
+                view.findViewById<android.view.View>(leftFocusId)?.requestFocus()
+                true // consume the event, prevent Compose from stealing focus
+            } else false
+        }
     }
 
     val tabGeneral = view.findViewById<android.widget.TextView>(R.id.tab_settings_general)
@@ -2133,13 +2141,13 @@ private fun setupSettingsUi(
     selectTab(0)
 
     // Force TV
-    setItem(R.id.setting_force_tv, "Mode TV paksa (pratinjau)") {
+    setItem(R.id.setting_force_tv, "Mode TV paksa (pratinjau)", R.id.tab_settings_general) {
         val current = prefs.getBoolean("force_tv_mode", false)
         onForceTvModeChanged(!current)
     }
 
     // Player
-    setItem(R.id.setting_player, "Player") {
+    setItem(R.id.setting_player, "Player", R.id.tab_settings_video) {
         val options = arrayOf("ExoPlayer", "VLC", "Native")
         val current = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
         val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
@@ -2155,8 +2163,8 @@ private fun setupSettingsUi(
     }
 
     // Orientation
-    setItem(R.id.setting_orientation, "Orientasi layar") {
-        val options = arrayOf("Auto", "Portrait", "Landscape", "Sensor Landscape")
+    setItem(R.id.setting_orientation, "Orientasi Layar", R.id.tab_settings_video) {
+        val options = arrayOf("Sensor Landscape", "Landscape", "Sensor (Auto)", "Portrait")
         val current = prefs.getString("orientation", "Sensor Landscape") ?: "Sensor Landscape"
         val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
         android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -2171,8 +2179,8 @@ private fun setupSettingsUi(
     }
 
     // Acceleration
-    setItem(R.id.setting_acceleration, "Mode akselerasi") {
-        val options = arrayOf("HW (Hardware)", "HW+ (Hardware+)", "SW (Software)")
+    setItem(R.id.setting_acceleration, "Akselerasi Video", R.id.tab_settings_video) {
+        val options = arrayOf("HW (Hardware)", "SW (Software)")
         val current = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
         val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
         android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -2187,7 +2195,7 @@ private fun setupSettingsUi(
     }
 
     // Aspect Ratio
-    setItem(R.id.setting_aspect_ratio, "Rasio aspek") {
+    setItem(R.id.setting_aspect_ratio, "Rasio Aspek Default", R.id.tab_settings_video) {
         val options = arrayOf("Fit", "Fill", "Zoom", "16:9", "4:3")
         val current = prefs.getString("aspect_ratio", "Fit") ?: "Fit"
         val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
@@ -2203,7 +2211,7 @@ private fun setupSettingsUi(
     }
 
     // Idle Auto Close
-    setItem(R.id.setting_idle, "Tutup player otomatis") {
+    setItem(R.id.setting_idle, "Tutup player otomatis", R.id.tab_settings_video) {
         val values = intArrayOf(0, 1, 15, 30, 60, 120, 240, 480, 720)
         val options = values.map { if (it == 0) "Off" else if (it < 60) "$it Menit" else "${it / 60} Jam" }.toTypedArray()
         
@@ -2225,7 +2233,7 @@ private fun setupSettingsUi(
     }
 
     // Clear Playlist
-    setItem(R.id.setting_clear_playlist, "Hapus playlist") {
+    setItem(R.id.setting_clear_playlist, "Hapus Semua Playlist", R.id.tab_settings_system) {
         android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Hapus Playlist")
             .setMessage("Anda yakin ingin menghapus semua channel dari daftar putar?")
@@ -2237,7 +2245,7 @@ private fun setupSettingsUi(
         ?.findViewById<android.widget.TextView>(R.id.tv_setting_subtitle)?.text = "›"
 
     // Logout
-    setItem(R.id.setting_logout, "Keluar") {
+    setItem(R.id.setting_logout, "Keluar (Logout)", R.id.tab_settings_system) {
         android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Keluar Akun")
             .setMessage("Anda yakin ingin keluar dari akun Anda?")
@@ -2334,15 +2342,37 @@ fun MainActivity.setupAddChannelUi(
 
     selectTab(0)
 
+    // Helper: intercept D-Pad LEFT on any form element to go back to left-pane tab
+    fun android.view.View.forceFocusLeftTo(tabView: android.view.View) {
+        setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                && event.action == android.view.KeyEvent.ACTION_DOWN) {
+                tabView.requestFocus()
+                true
+            } else false
+        }
+    }
+
     // Manual Tab
     val etName = view.findViewById<android.widget.EditText>(R.id.et_manual_name)
     val etUrl = view.findViewById<android.widget.EditText>(R.id.et_manual_url)
     val etCategory = view.findViewById<android.widget.EditText>(R.id.et_manual_category)
     val etLogo = view.findViewById<android.widget.EditText>(R.id.et_manual_logo)
     val etDrm = view.findViewById<android.widget.EditText>(R.id.et_manual_drm)
+    val btnManualCancel = view.findViewById<android.widget.Button>(R.id.btn_manual_cancel)
+    val btnManualAdd = view.findViewById<android.widget.Button>(R.id.btn_manual_add)
 
-    view.findViewById<android.widget.Button>(R.id.btn_manual_cancel).setOnClickListener { onChannelAdded() }
-    view.findViewById<android.widget.Button>(R.id.btn_manual_add).setOnClickListener {
+    // Wire D-Pad LEFT → tab_manual
+    etName.forceFocusLeftTo(tabManual)
+    etUrl.forceFocusLeftTo(tabManual)
+    etCategory.forceFocusLeftTo(tabManual)
+    etLogo.forceFocusLeftTo(tabManual)
+    etDrm.forceFocusLeftTo(tabManual)
+    btnManualCancel.forceFocusLeftTo(tabManual)
+    btnManualAdd.forceFocusLeftTo(tabManual)
+
+    btnManualCancel.setOnClickListener { onChannelAdded() }
+    btnManualAdd.setOnClickListener {
         val name = etName.text.toString().trim()
         val url = etUrl.text.toString().trim()
         if (name.isNotEmpty() && url.isNotEmpty()) {
@@ -2386,6 +2416,16 @@ fun MainActivity.setupAddChannelUi(
     btnM3uPaste.setOnClickListener { selectM3uMethod("paste") }
     btnM3uFile.setOnClickListener { selectM3uMethod("file") }
     selectM3uMethod("url")
+
+    // Wire D-Pad LEFT → tab_m3u
+    btnM3uUrl.forceFocusLeftTo(tabM3u)
+    btnM3uPaste.forceFocusLeftTo(tabM3u)
+    btnM3uFile.forceFocusLeftTo(tabM3u)
+    etM3uUrl.forceFocusLeftTo(tabM3u)
+    etM3uPaste.forceFocusLeftTo(tabM3u)
+    view.findViewById<android.widget.Button>(R.id.btn_m3u_pick_file).forceFocusLeftTo(tabM3u)
+    view.findViewById<android.widget.Button>(R.id.btn_m3u_cancel).forceFocusLeftTo(tabM3u)
+    view.findViewById<android.widget.Button>(R.id.btn_m3u_add).forceFocusLeftTo(tabM3u)
 
     view.findViewById<android.widget.Button>(R.id.btn_m3u_pick_file).setOnClickListener {
         m3uPickerLauncher.launch(arrayOf("application/x-mpegURL", "application/vnd.apple.mpegurl", "audio/x-mpegurl", "text/plain", "*/*"))
@@ -2450,6 +2490,17 @@ fun MainActivity.setupAddChannelUi(
     btnJsonPaste.setOnClickListener { selectJsonMethod("paste") }
     btnJsonFile.setOnClickListener { selectJsonMethod("file") }
     selectJsonMethod("url")
+
+    // Wire D-Pad LEFT → tab_json
+    btnJsonUrl.forceFocusLeftTo(tabJson)
+    btnJsonPaste.forceFocusLeftTo(tabJson)
+    btnJsonFile.forceFocusLeftTo(tabJson)
+    etJsonUrl.forceFocusLeftTo(tabJson)
+    etJsonPaste.forceFocusLeftTo(tabJson)
+    view.findViewById<android.widget.Button>(R.id.btn_json_pick_file).forceFocusLeftTo(tabJson)
+    view.findViewById<android.widget.Button>(R.id.btn_json_cancel).forceFocusLeftTo(tabJson)
+    view.findViewById<android.widget.Button>(R.id.btn_json_add).forceFocusLeftTo(tabJson)
+
 
     view.findViewById<android.widget.Button>(R.id.btn_json_pick_file).setOnClickListener {
         jsonPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))

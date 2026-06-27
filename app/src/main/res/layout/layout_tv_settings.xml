@@ -95,7 +95,7 @@
                     android:textSize="20sp"
                     android:textStyle="bold"
                     android:layout_marginBottom="12dp" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_force_tv" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_force_tv" android:nextFocusLeft="@+id/tab_settings_general" />
             </LinearLayout>
         </ScrollView>
 
@@ -118,11 +118,11 @@
                     android:textSize="20sp"
                     android:textStyle="bold"
                     android:layout_marginBottom="12dp" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_player" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_orientation" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_acceleration" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_aspect_ratio" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_idle" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_player" android:nextFocusLeft="@+id/tab_settings_video" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_orientation" android:nextFocusLeft="@+id/tab_settings_video" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_acceleration" android:nextFocusLeft="@+id/tab_settings_video" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_aspect_ratio" android:nextFocusLeft="@+id/tab_settings_video" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_idle" android:nextFocusLeft="@+id/tab_settings_video" />
             </LinearLayout>
         </ScrollView>
 
@@ -145,8 +145,8 @@
                     android:textSize="20sp"
                     android:textStyle="bold"
                     android:layout_marginBottom="12dp" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_clear_playlist" />
-                <include layout="@layout/item_tv_setting" android:id="@+id/setting_logout" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_clear_playlist" android:nextFocusLeft="@+id/tab_settings_system" />
+                <include layout="@layout/item_tv_setting" android:id="@+id/setting_logout" android:nextFocusLeft="@+id/tab_settings_system" />
             </LinearLayout>
         </ScrollView>
 
