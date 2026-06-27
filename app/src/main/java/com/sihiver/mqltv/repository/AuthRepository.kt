@@ -99,8 +99,11 @@ object AuthRepository {
         val withScheme = if (base.contains("://")) {
             base
         } else {
-            // If user stored just a host (e.g. tv.mqlspot.my.id), prefer HTTP by default.
-            "http://$base"
+            if (isLikelyLocalDevUrl(base)) {
+                "http://$base"
+            } else {
+                "https://$base"
+            }
         }
 
         return withScheme.removeSuffix("/")

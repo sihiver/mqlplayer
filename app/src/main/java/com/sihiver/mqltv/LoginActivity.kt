@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -289,7 +290,6 @@ class LoginActivity : ComponentActivity() {
                                             ChannelRepository.addPlaylistUrl(this@LoginActivity, result.playlistUrl)
                                             ChannelRepository.removeDefaultSamplePlaylistForLoggedInUser(this@LoginActivity)
 
-                                            isLoading = false
                                             if (result.isExpired) {
                                                 startActivity(Intent(this@LoginActivity, ExpiredActivity::class.java))
                                                 finish()
@@ -325,7 +325,6 @@ class LoginActivity : ComponentActivity() {
                                                 ChannelRepository.removeDefaultSamplePlaylistForLoggedInUser(this@LoginActivity)
                                             }
 
-                                            isLoading = false
                                             startActivity(Intent(this@LoginActivity, ExpiredActivity::class.java))
                                             finish()
                                         }
@@ -498,6 +497,42 @@ class LoginActivity : ComponentActivity() {
                                 Spacer(modifier = Modifier.height(36.dp))
 
                                 LoginFormCard()
+                            }
+                        }
+
+                        if (isLoading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xCC060F1E))
+                                    .clickable(enabled = false) {}, // Intercept clicks
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = Color(0xFF0E1A2C),
+                                    ),
+                                    border = BorderStroke(1.dp, Color(0x3300BCD4)),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.padding(24.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 28.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = Color(0xFF00BCD4),
+                                            strokeWidth = 4.dp
+                                        )
+                                        Text(
+                                            text = "Menghubungkan ke Server...",
+                                            color = Color.White,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

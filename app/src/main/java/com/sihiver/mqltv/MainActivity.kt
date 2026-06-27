@@ -291,8 +291,10 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = false // Light icons for dark theme
         }
 
-        // Load saved channels
-        ChannelRepository.loadChannels(this)
+        // Load saved channels on IO thread to avoid blocking main thread
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            ChannelRepository.loadChannels(this@MainActivity)
+        }
 
         val authPlaylistUrl = AuthRepository.getResolvedPlaylistUrl(this).trim()
         val loggedIn = AuthRepository.isLoggedIn(this)
@@ -313,10 +315,8 @@ class MainActivity : ComponentActivity() {
                 var uiReady by remember { mutableStateOf(false) }
 
                 LaunchedEffect(Unit) {
-                    // Dismiss splash di frame pertama (loading screen sudah terrender)
+                    // Dismiss splash screen immediately when first frame renders
                     uiReadyForSplash = true
-                    // Biarkan loading screen tampil sebentar sebelum JIT compilation dimulai
-                    delay(300.milliseconds)
                     uiReady = true
                 }
 
