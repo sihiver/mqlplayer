@@ -2090,6 +2090,7 @@ private fun LiveStyleCategoryGridScreen(
                             .inflate(R.layout.layout_tv_category_tabs, null, false)
                         val rvTabs = view.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_category_tabs)
                         rvTabs.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(ctx, androidx.recyclerview.widget.RecyclerView.HORIZONTAL, false)
+                        rvTabs.itemAnimator = null
                         
                         val adapter = com.sihiver.mqltv.ui.live.TvCategoryTabAdapter(
                             categories = categoryTabs,
@@ -2171,6 +2172,7 @@ private fun LiveStyleCategoryGridScreen(
                         .inflate(R.layout.layout_tv_grid, null, false)
                     val recyclerView = view.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_channels)
                     recyclerView.layoutManager = androidx.recyclerview.widget.GridLayoutManager(ctx, gridColumns)
+                    recyclerView.itemAnimator = null
                     val adapter = com.sihiver.mqltv.ui.live.TvChannelGridAdapter(
                         context = ctx,
                         onClick = playFromLiveGrid,

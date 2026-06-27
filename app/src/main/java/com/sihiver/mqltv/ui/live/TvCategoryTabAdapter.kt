@@ -27,8 +27,8 @@ class TvCategoryTabAdapter(
         if (oldSelected != newSelectedCategory) {
             val oldIndex = categories.indexOf(oldSelected)
             val newIndex = categories.indexOf(newSelectedCategory)
-            if (oldIndex != -1) notifyItemChanged(oldIndex)
-            if (newIndex != -1) notifyItemChanged(newIndex)
+            if (oldIndex != -1) notifyItemChanged(oldIndex, "selected")
+            if (newIndex != -1) notifyItemChanged(newIndex, "selected")
         }
         
         // In a real app we'd use DiffUtil, but tabs are small and static, so notifyDataSetChanged is okay if list sizes change.
