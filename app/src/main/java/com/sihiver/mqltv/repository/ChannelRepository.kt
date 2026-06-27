@@ -1472,7 +1472,7 @@ object ChannelRepository {
     
     private fun saveRecentlyWatched(context: Context) {
         val prefs = context.getSharedPreferences("channels", Context.MODE_PRIVATE)
-        prefs.edit(commit = true) {
+        prefs.edit {
             putString("recently_watched", recentlyWatchedIds.joinToString(","))
         }
     }

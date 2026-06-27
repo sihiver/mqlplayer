@@ -233,7 +233,7 @@ fun RadioPlayerScreen(
             verticalArrangement = Arrangement.Center
         ) {
             // Visualizer
-            RadioVisualizer(isPlaying = isPlaying)
+            RadioVisualizer(isPlaying = isPlaying && !isLoading)
 
             Spacer(modifier = Modifier.height(32.dp))
 
