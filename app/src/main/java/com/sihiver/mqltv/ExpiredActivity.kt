@@ -88,7 +88,7 @@ class ExpiredActivity : ComponentActivity() {
             android.util.Log.d("ExpiredActivity", "onResume: refreshing account status")
             lifecycleScope.launch {
                 val expired = AuthRepository.probeExpiredFromPlaylistUrl(this@ExpiredActivity) ||
-                        AuthRepository.probeExpiredFromLoginIfNeeded(this@ExpiredActivity)
+                        AuthRepository.probeExpiredFromLoginIfNeeded(this@ExpiredActivity, minIntervalMs = 0L)
                 android.util.Log.d("ExpiredActivity", "onResume: refresh done. still expired=$expired")
                 if (!expired) {
                     android.util.Log.d("ExpiredActivity", "onResume: finishing because subscription is active")
