@@ -1235,14 +1235,20 @@ fun LiveChannelsScreen(
     }
 
     LaunchedEffect(refreshKey, channelsRevision) {
-        ChannelRepository.loadChannels(context)
-        ChannelRepository.loadRecentlyWatched(context)
-        ChannelRepository.loadFavorites(context)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            ChannelRepository.loadChannels(context)
+            ChannelRepository.loadRecentlyWatched(context)
+            ChannelRepository.loadFavorites(context)
+        }
         channels = ChannelRepository.getAllChannels()
     }
 
+    val livePool = remember(channels) {
+        channels.filter { !it.category.contains("radio", ignoreCase = true) }
+    }
+
     LiveStyleCategoryGridScreen(
-        channelPool = channels,
+        channelPool = livePool,
         reloadGeneration = refreshKey,
         channelsRevision = channelsRevision,
         onPlaylistRefreshFinished = { refreshKey++ },
@@ -1309,7 +1315,9 @@ private fun LiveStyleCategoryGridScreen(
 
     val categoryTabs = remember(channelPool, singleSectionTitle) {
         if (singleSectionTitle != null) emptyList()
-        else ChannelRepository.getLiveScreenCategoryTabKeys()
+        else ChannelRepository.getLiveScreenCategoryTabKeys().filter {
+            !it.contains("radio", ignoreCase = true)
+        }
     }
 
     val filteredChannels = remember(channelPool, selectedCategory, singleSectionTitle) {
@@ -2069,9 +2077,11 @@ fun MovieChannelsScreen(
     }
 
     LaunchedEffect(refreshKey, channelsRevision) {
-        ChannelRepository.loadChannels(context)
-        ChannelRepository.loadRecentlyWatched(context)
-        ChannelRepository.loadFavorites(context)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            ChannelRepository.loadChannels(context)
+            ChannelRepository.loadRecentlyWatched(context)
+            ChannelRepository.loadFavorites(context)
+        }
         channels = ChannelRepository.getAllChannels()
     }
 
@@ -2120,9 +2130,11 @@ fun RadioChannelsScreen(
     }
 
     LaunchedEffect(refreshKey, channelsRevision) {
-        ChannelRepository.loadChannels(context)
-        ChannelRepository.loadRecentlyWatched(context)
-        ChannelRepository.loadFavorites(context)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            ChannelRepository.loadChannels(context)
+            ChannelRepository.loadRecentlyWatched(context)
+            ChannelRepository.loadFavorites(context)
+        }
         channels = ChannelRepository.getAllChannels()
     }
 
