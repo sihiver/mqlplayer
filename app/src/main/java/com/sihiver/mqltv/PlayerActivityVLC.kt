@@ -769,9 +769,6 @@ class PlayerActivityVLC : ComponentActivity() {
         }
         isChangingChannel = true
         
-        // Send online presence for this channel
-        presenceManager.sendOnlinePresence(ch.name, ch.url)
-        
         // Set buffering state dan reset video ready
         isBuffering.value = true
         bufferingPercent.value = 0f
@@ -825,9 +822,6 @@ class PlayerActivityVLC : ComponentActivity() {
             return
         }
         isChangingChannel = true
-        
-        // Send online presence for this channel
-        presenceManager.sendOnlinePresence(ch.name, ch.url)
         
         // Set buffering state dan reset video ready
         isBuffering.value = true

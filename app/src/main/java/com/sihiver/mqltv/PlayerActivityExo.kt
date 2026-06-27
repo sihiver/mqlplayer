@@ -898,18 +898,6 @@ class PlayerActivityExo : ComponentActivity() {
             
             Log.d("PlayerActivityExo", "Switching to channel: ${channel.name}, URL: ${channel.url}")
             
-            // Validate URL
-            if (channel.url.isBlank()) {
-                Log.e("PlayerActivityExo", "Channel URL is empty")
-                android.widget.Toast.makeText(
-                    this,
-                    "URL channel '${channel.name}' kosong.",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-                return
-            }
-            
-            presenceManager.sendOnlinePresence(channel.name, channel.url)
             presenceManager.stopHeartbeat()
 
             // DRM & header HTTP berbeda per channel — rebuild player (bukan hanya ganti MediaItem).
