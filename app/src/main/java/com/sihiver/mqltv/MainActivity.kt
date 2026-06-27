@@ -445,23 +445,30 @@ class MainActivity : ComponentActivity() {
                             3 -> ProfileScreen(
                                 onLogout = performLogout,
                             )
-                            4 -> SettingsScreen(
-                                onClearPlaylist = {
-                                    ChannelRepository.clearAllChannels(this@MainActivity)
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        "Playlist cleared",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                            4 -> AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { context ->
+                                    val view = android.view.LayoutInflater.from(context)
+                                        .inflate(R.layout.layout_tv_settings, null, false)
+                                    setupSettingsUi(
+                                        view = view,
+                                        context = context,
+                                        prefs = prefs,
+                                        onClearPlaylist = {
+                                            ChannelRepository.clearAllChannels(this@MainActivity)
+                                            Toast.makeText(this@MainActivity, "Playlist cleared", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onLogout = { performLogout() },
+                                        onForceTvModeChanged = { enabled ->
+                                            forceTvMode = enabled
+                                            prefs.edit { putBoolean(KEY_FORCE_TV_MODE, enabled) }
+                                        }
+                                    )
+                                    view
                                 },
-                                onLogout = {
-                                    performLogout()
-                                },
-                                forceTvMode = forceTvMode,
-                                onForceTvModeChanged = { enabled ->
-                                    forceTvMode = enabled
-                                    prefs.edit { putBoolean(KEY_FORCE_TV_MODE, enabled) }
-                                },
+                                update = { view ->
+                                    updateSettingsUi(view, prefs, forceTvMode)
+                                }
                             )
                         }
                     }
@@ -563,23 +570,30 @@ class MainActivity : ComponentActivity() {
                                 3 -> ProfileScreen(
                                     onLogout = performLogout,
                                 )
-                                4 -> SettingsScreen(
-                                    onClearPlaylist = {
-                                        ChannelRepository.clearAllChannels(this@MainActivity)
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            "Playlist cleared",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                4 -> AndroidView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    factory = { context ->
+                                        val view = android.view.LayoutInflater.from(context)
+                                            .inflate(R.layout.layout_tv_settings, null, false)
+                                        setupSettingsUi(
+                                            view = view,
+                                            context = context,
+                                            prefs = prefs,
+                                            onClearPlaylist = {
+                                                ChannelRepository.clearAllChannels(this@MainActivity)
+                                                Toast.makeText(this@MainActivity, "Playlist cleared", Toast.LENGTH_SHORT).show()
+                                            },
+                                            onLogout = { performLogout() },
+                                            onForceTvModeChanged = { enabled ->
+                                                forceTvMode = enabled
+                                                prefs.edit { putBoolean(KEY_FORCE_TV_MODE, enabled) }
+                                            }
+                                        )
+                                        view
                                     },
-                                    onLogout = {
-                                        performLogout()
-                                    },
-                                    forceTvMode = forceTvMode,
-                                    onForceTvModeChanged = { enabled ->
-                                        forceTvMode = enabled
-                                        prefs.edit { putBoolean(KEY_FORCE_TV_MODE, enabled) }
-                                    },
+                                    update = { view ->
+                                        updateSettingsUi(view, prefs, forceTvMode)
+                                    }
                                 )
                             }
                         }
@@ -1104,601 +1118,7 @@ fun ProfileScreen(
     }
 }
 
-@Composable
-fun SettingsScreen(
-    onClearPlaylist: () -> Unit,
-    onLogout: () -> Unit,
-    forceTvMode: Boolean,
-    onForceTvModeChanged: (Boolean) -> Unit,
-) {
-    val context = LocalContext.current
-    val isTv = LocalIsTvMode.current
-    val prefs = context.getSharedPreferences(PREFS_VIDEO_SETTINGS, Context.MODE_PRIVATE)
-    val settingsAccent = Color(0xFFFF7F3A)
-    val settingsMuted = Color(0xFFD6E3FF)
-    val settingsCardGlass = Color(0x9920437E)
-    val settingsCardGlassFocused = Color(0xCC2A62B8)
-    val settingsDialogBg = Color(0xE6123A79)
-
-    @Composable
-    fun FocusableSettingsCard(
-        onActivate: () -> Unit,
-        modifier: Modifier = Modifier,
-        content: @Composable () -> Unit
-    ) {
-        var focused by remember { mutableStateOf(false) }
-        Material3Card(
-            onClick = onActivate,
-            modifier = modifier
-                .fillMaxWidth()
-                .onKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyUp &&
-                        (event.key == Key.DirectionCenter ||
-                            event.key == Key.Enter ||
-                            event.key == Key.NumPadEnter)
-                    ) {
-                        onActivate()
-                        true
-                    } else {
-                        false
-                    }
-                }
-                .onFocusChanged { focused = it.isFocused }
-                .focusable(),
-            shape = RoundedCornerShape(12.dp),
-            colors = Material3CardDefaults.cardColors(
-                containerColor = if (focused) settingsCardGlassFocused else settingsCardGlass
-            ),
-            border = if (focused) BorderStroke(2.dp, settingsAccent) else BorderStroke(1.dp, Color(0x662A4A86)),
-            elevation = Material3CardDefaults.cardElevation(defaultElevation = 0.dp)
-        ) {
-            content()
-        }
-    }
-    
-    var showOrientationDialog by remember { mutableStateOf(false) }
-    var showAccelerationDialog by remember { mutableStateOf(false) }
-    var showAspectRatioDialog by remember { mutableStateOf(false) }
-    var showPlayerDialog by remember { mutableStateOf(false) }
-    var showIdleCloseDialog by remember { mutableStateOf(false) }
-    
-    val orientationOptions = listOf("Auto", "Portrait", "Landscape", "Sensor Landscape")
-    val accelerationOptions = listOf("HW (Hardware)", "HW+ (Hardware+)", "SW (Software)")
-    val aspectRatioOptions = listOf("Fit", "Fill", "Zoom", "16:9", "4:3")
-    val playerOptions = listOf("ExoPlayer", "VLC", "Native")
-    val idleCloseMinutesOptions = listOf(0, 1, 15, 30, 60, 120, 240, 480, 720)
-    
-    val currentOrientation = prefs.getString("orientation", "Sensor Landscape") ?: "Sensor Landscape"
-    val currentAcceleration = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
-    val currentAspectRatio = prefs.getString("aspect_ratio", "Fit") ?: "Fit"
-    val currentPlayer = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
-    val currentIdleCloseMinutes = run {
-        val storedMinutes = prefs.getInt("idle_close_minutes", -1)
-        if (storedMinutes >= 0) {
-            storedMinutes
-        } else {
-            // Backward compat: old setting stored as hours.
-            val hours = prefs.getInt("idle_close_hours", 0)
-            (hours.coerceAtLeast(0)) * 60
-        }
-    }
-
-    fun idleCloseLabel(minutes: Int): String {
-        if (minutes <= 0) return "Off"
-        return if (minutes < 60) {
-            "$minutes Menit"
-        } else {
-            val hours = minutes / 60
-            "$hours Jam"
-        }
-    }
-    
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppGlobalBackgroundBrush)
-            .statusBarsPadding()
-            .padding(horizontal = if (isTv) 28.dp else 20.dp, vertical = if (isTv) 20.dp else 16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp)
-    ) {
-        Material3Text(
-            text = "Pengaturan",
-            fontSize = if (isTv) 32.sp else 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            modifier = Modifier.padding(bottom = 4.dp)
-        )
-        Material3Text(
-            text = "Sesuaikan pemutar, tampilan, dan akun.",
-            fontSize = if (isTv) 15.sp else 13.sp,
-            color = settingsMuted,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-
-        FocusableSettingsCard(
-            onActivate = { onForceTvModeChanged(!forceTvMode) }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp)
-            ) {
-                Material3Text(
-                    text = "Mode TV paksa (pratinjau)",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Material3Text(
-                    text = if (forceTvMode) "Aktif" else "Nonaktif",
-                    fontSize = 14.sp,
-                    color = settingsMuted,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-        }
-        
-        // Video Preferences Section
-        Material3Text(
-            text = "Preferensi video",
-            fontSize = if (isTv) 20.sp else 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = settingsAccent,
-            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-        )
-        
-        // Player Type Setting
-        FocusableSettingsCard(
-            onActivate = { showPlayerDialog = true }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp)
-            ) {
-                Material3Text(
-                    text = "Player",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Material3Text(
-                    text = currentPlayer,
-                    fontSize = 14.sp,
-                    color = settingsMuted,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-        }
-        
-        // Orientation Setting
-        FocusableSettingsCard(
-            onActivate = { showOrientationDialog = true }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp)
-            ) {
-                Material3Text(
-                    text = "Orientasi layar",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Material3Text(
-                    text = currentOrientation,
-                    fontSize = 14.sp,
-                    color = settingsMuted,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-        }
-        
-        // Acceleration Mode Setting
-        FocusableSettingsCard(
-            onActivate = { showAccelerationDialog = true }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp)
-            ) {
-                Material3Text(
-                    text = "Mode akselerasi",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Material3Text(
-                    text = currentAcceleration,
-                    fontSize = 14.sp,
-                    color = settingsMuted,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-        }
-        
-        // Aspect Ratio Setting
-        FocusableSettingsCard(
-            onActivate = { showAspectRatioDialog = true }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp)
-            ) {
-                Material3Text(
-                    text = "Rasio aspek",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Material3Text(
-                    text = currentAspectRatio,
-                    fontSize = 14.sp,
-                    color = settingsMuted,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-        }
-
-        // Idle Auto Close Player
-        FocusableSettingsCard(
-            onActivate = { showIdleCloseDialog = true }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp)
-            ) {
-                Material3Text(
-                    text = "Tutup player otomatis",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Material3Text(
-                    text = "Jika tidak ada interaksi: ${idleCloseLabel(currentIdleCloseMinutes)}",
-                    fontSize = 14.sp,
-                    color = settingsMuted,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-        }
-        
-        // Playlist Section
-        Material3Text(
-            text = "Daftar putar",
-            fontSize = if (isTv) 20.sp else 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = settingsAccent,
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
-        )
-        
-        FocusableSettingsCard(
-            onActivate = { onClearPlaylist() }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Material3Text(
-                    text = "Hapus playlist",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Material3Text(
-                    text = "›",
-                    fontSize = 24.sp,
-                    color = settingsAccent
-                )
-            }
-        }
-
-        // Account Section
-        Material3Text(
-            text = "Akun",
-            fontSize = if (isTv) 20.sp else 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = settingsAccent,
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)
-        )
-
-        FocusableSettingsCard(
-            onActivate = { onLogout() }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isTv) 20.dp else 16.dp, vertical = if (isTv) 18.dp else 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Material3Text(
-                    text = "Keluar",
-                    fontSize = if (isTv) 17.sp else 16.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Material3Text(
-                    text = "›",
-                    fontSize = 24.sp,
-                    color = settingsAccent
-                )
-            }
-        }
-    }
-    
-    // Orientation Dialog
-    if (showOrientationDialog) {
-        AlertDialog(
-            onDismissRequest = { showOrientationDialog = false },
-            title = { Material3Text("Pilih Orientasi Layar", color = Color.White) },
-            text = {
-                Column {
-                    orientationOptions.forEach { option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    prefs.edit { putString("orientation", option) }
-                                    showOrientationDialog = false
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = option == currentOrientation,
-                                onClick = {
-                                    prefs.edit { putString("orientation", option) }
-                                    showOrientationDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = settingsAccent,
-                                    unselectedColor = settingsMuted
-                                )
-                            )
-                            Material3Text(
-                                text = option,
-                                color = Color.White,
-                                modifier = Modifier.padding(start = 8.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showOrientationDialog = false }) {
-                    Material3Text("Tutup", color = settingsAccent)
-                }
-            },
-            containerColor = settingsDialogBg
-        )
-    }
-    
-    // Acceleration Dialog
-    if (showAccelerationDialog) {
-        AlertDialog(
-            onDismissRequest = { showAccelerationDialog = false },
-            title = { Material3Text("Pilih Mode Akselerasi", color = Color.White) },
-            text = {
-                Column {
-                    accelerationOptions.forEach { option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    prefs.edit { putString("acceleration", option) }
-                                    showAccelerationDialog = false
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = option == currentAcceleration,
-                                onClick = {
-                                    prefs.edit { putString("acceleration", option) }
-                                    showAccelerationDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = settingsAccent,
-                                    unselectedColor = settingsMuted
-                                )
-                            )
-                            Material3Text(
-                                text = option,
-                                color = Color.White,
-                                modifier = Modifier.padding(start = 8.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAccelerationDialog = false }) {
-                    Material3Text("Tutup", color = settingsAccent)
-                }
-            },
-            containerColor = settingsDialogBg
-        )
-    }
-    
-    // Aspect Ratio Dialog
-    if (showAspectRatioDialog) {
-        AlertDialog(
-            onDismissRequest = { showAspectRatioDialog = false },
-            title = { Material3Text("Pilih Rasio Aspek", color = Color.White) },
-            text = {
-                Column {
-                    aspectRatioOptions.forEach { option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    prefs.edit { putString("aspect_ratio", option) }
-                                    showAspectRatioDialog = false
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = option == currentAspectRatio,
-                                onClick = {
-                                    prefs.edit { putString("aspect_ratio", option) }
-                                    showAspectRatioDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = settingsAccent,
-                                    unselectedColor = settingsMuted
-                                )
-                            )
-                            Material3Text(
-                                text = option,
-                                color = Color.White,
-                                modifier = Modifier.padding(start = 8.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAspectRatioDialog = false }) {
-                    Material3Text("Tutup", color = settingsAccent)
-                }
-            },
-            containerColor = settingsDialogBg
-        )
-    }
-    
-    // Player Selection Dialog
-    if (showPlayerDialog) {
-        AlertDialog(
-            onDismissRequest = { showPlayerDialog = false },
-            title = { Material3Text("Pilih Player", color = Color.White) },
-            text = {
-                Column {
-                    playerOptions.forEach { option ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    prefs.edit { putString("player_type", option) }
-                                    showPlayerDialog = false
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = option == currentPlayer,
-                                onClick = {
-                                    prefs.edit { putString("player_type", option) }
-                                    showPlayerDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = settingsAccent,
-                                    unselectedColor = settingsMuted
-                                )
-                            )
-                            Column(modifier = Modifier.padding(start = 8.dp)) {
-                                Material3Text(
-                                    text = option,
-                                    color = Color.White
-                                )
-                                Material3Text(
-                                    text = when (option) {
-                                        "VLC" -> "Lebih stabil untuk 1080p"
-                                        "Native" -> "Android native VideoView"
-                                        else -> "Default player"
-                                    },
-                                    color = settingsMuted,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPlayerDialog = false }) {
-                    Material3Text("Tutup", color = settingsAccent)
-                }
-            },
-            containerColor = settingsDialogBg
-        )
-    }
-
-    // Idle Auto Close Dialog
-    if (showIdleCloseDialog) {
-        AlertDialog(
-            onDismissRequest = { showIdleCloseDialog = false },
-            title = { Material3Text("Auto Close Player", color = Color.White) },
-            text = {
-                Column {
-                    idleCloseMinutesOptions.forEach { minutes ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    prefs.edit { putInt("idle_close_minutes", minutes) }
-                                    showIdleCloseDialog = false
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = minutes == currentIdleCloseMinutes,
-                                onClick = {
-                                    prefs.edit { putInt("idle_close_minutes", minutes) }
-                                    showIdleCloseDialog = false
-                                },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = settingsAccent,
-                                    unselectedColor = settingsMuted
-                                )
-                            )
-                            Column(modifier = Modifier.padding(start = 8.dp)) {
-                                Material3Text(
-                                    text = idleCloseLabel(minutes),
-                                    color = Color.White
-                                )
-                                if (minutes <= 0) {
-                                    Material3Text(
-                                        text = "Tidak otomatis menutup player",
-                                        color = settingsMuted,
-                                        fontSize = 12.sp
-                                    )
-                                } else {
-                                    val label = if (minutes < 60) {
-                                        "$minutes menit"
-                                    } else {
-                                        "${minutes / 60} jam"
-                                    }
-                                    Material3Text(
-                                        text = "Menutup player setelah $label tanpa interaksi",
-                                        color = settingsMuted,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showIdleCloseDialog = false }) {
-                    Material3Text("Tutup", color = settingsAccent)
-                }
-            },
-            containerColor = settingsDialogBg
-        )
-    }
-}
+// (SettingsScreen has been migrated to XML View System - setupSettingsUi and updateSettingsUi)
 
 @Composable
 fun LiveChannelsScreen(
@@ -2652,4 +2072,177 @@ fun FullChannelListScreen(
             }
         }
     }
+}
+
+private fun setupSettingsUi(
+    view: android.view.View,
+    context: android.content.Context,
+    prefs: android.content.SharedPreferences,
+    onClearPlaylist: () -> Unit,
+    onLogout: () -> Unit,
+    onForceTvModeChanged: (Boolean) -> Unit
+) {
+    fun setItem(id: Int, title: String, onClick: () -> Unit) {
+        val item = view.findViewById<android.view.View>(id)
+        item?.findViewById<android.widget.TextView>(R.id.tv_setting_title)?.text = title
+        item?.setOnClickListener { onClick() }
+    }
+
+    // Force TV
+    setItem(R.id.setting_force_tv, "Mode TV paksa (pratinjau)") {
+        val current = prefs.getBoolean("force_tv_mode", false)
+        onForceTvModeChanged(!current)
+    }
+
+    // Player
+    setItem(R.id.setting_player, "Player") {
+        val options = arrayOf("ExoPlayer", "VLC", "Native")
+        val current = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
+        val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Pilih Player")
+            .setSingleChoiceItems(options, checkedItem) { dialog, which ->
+                prefs.edit().putString("player_type", options[which]).apply()
+                updateSettingsUi(view, prefs, prefs.getBoolean("force_tv_mode", false))
+                dialog.dismiss()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    // Orientation
+    setItem(R.id.setting_orientation, "Orientasi layar") {
+        val options = arrayOf("Auto", "Portrait", "Landscape", "Sensor Landscape")
+        val current = prefs.getString("orientation", "Sensor Landscape") ?: "Sensor Landscape"
+        val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Pilih Orientasi Layar")
+            .setSingleChoiceItems(options, checkedItem) { dialog, which ->
+                prefs.edit().putString("orientation", options[which]).apply()
+                updateSettingsUi(view, prefs, prefs.getBoolean("force_tv_mode", false))
+                dialog.dismiss()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    // Acceleration
+    setItem(R.id.setting_acceleration, "Mode akselerasi") {
+        val options = arrayOf("HW (Hardware)", "HW+ (Hardware+)", "SW (Software)")
+        val current = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
+        val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Pilih Mode Akselerasi")
+            .setSingleChoiceItems(options, checkedItem) { dialog, which ->
+                prefs.edit().putString("acceleration", options[which]).apply()
+                updateSettingsUi(view, prefs, prefs.getBoolean("force_tv_mode", false))
+                dialog.dismiss()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    // Aspect Ratio
+    setItem(R.id.setting_aspect_ratio, "Rasio aspek") {
+        val options = arrayOf("Fit", "Fill", "Zoom", "16:9", "4:3")
+        val current = prefs.getString("aspect_ratio", "Fit") ?: "Fit"
+        val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Pilih Rasio Aspek")
+            .setSingleChoiceItems(options, checkedItem) { dialog, which ->
+                prefs.edit().putString("aspect_ratio", options[which]).apply()
+                updateSettingsUi(view, prefs, prefs.getBoolean("force_tv_mode", false))
+                dialog.dismiss()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    // Idle Auto Close
+    setItem(R.id.setting_idle, "Tutup player otomatis") {
+        val values = intArrayOf(0, 1, 15, 30, 60, 120, 240, 480, 720)
+        val options = values.map { if (it == 0) "Off" else if (it < 60) "$it Menit" else "${it / 60} Jam" }.toTypedArray()
+        
+        var current = prefs.getInt("idle_close_minutes", -1)
+        if (current < 0) {
+            current = (prefs.getInt("idle_close_hours", 0).coerceAtLeast(0)) * 60
+        }
+        val checkedItem = values.indexOf(current).takeIf { it >= 0 } ?: 0
+        
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Auto Close Player")
+            .setSingleChoiceItems(options, checkedItem) { dialog, which ->
+                prefs.edit().putInt("idle_close_minutes", values[which]).apply()
+                updateSettingsUi(view, prefs, prefs.getBoolean("force_tv_mode", false))
+                dialog.dismiss()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    // Clear Playlist
+    setItem(R.id.setting_clear_playlist, "Hapus playlist") {
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Hapus Playlist")
+            .setMessage("Anda yakin ingin menghapus semua channel dari daftar putar?")
+            .setPositiveButton("Hapus") { _, _ -> onClearPlaylist() }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+    view.findViewById<android.view.View>(R.id.setting_clear_playlist)
+        ?.findViewById<android.widget.TextView>(R.id.tv_setting_subtitle)?.text = "›"
+
+    // Logout
+    setItem(R.id.setting_logout, "Keluar") {
+        android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Keluar Akun")
+            .setMessage("Anda yakin ingin keluar dari akun Anda?")
+            .setPositiveButton("Keluar") { _, _ -> onLogout() }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+    view.findViewById<android.view.View>(R.id.setting_logout)
+        ?.findViewById<android.widget.TextView>(R.id.tv_setting_subtitle)?.text = "›"
+
+    // Focus chains mapping
+    val items = listOf(
+        R.id.setting_force_tv,
+        R.id.setting_player,
+        R.id.setting_orientation,
+        R.id.setting_acceleration,
+        R.id.setting_aspect_ratio,
+        R.id.setting_idle,
+        R.id.setting_clear_playlist,
+        R.id.setting_logout
+    )
+    for (i in items.indices) {
+        val currentItem = view.findViewById<android.view.View>(items[i])
+        if (i < items.size - 1) currentItem?.nextFocusDownId = items[i + 1]
+        if (i > 0) currentItem?.nextFocusUpId = items[i - 1]
+        currentItem?.nextFocusLeftId = R.id.nav_settings
+    }
+}
+
+private fun updateSettingsUi(
+    view: android.view.View,
+    prefs: android.content.SharedPreferences,
+    forceTvMode: Boolean
+) {
+    fun setSubtitle(id: Int, subtitle: String) {
+        view.findViewById<android.view.View>(id)
+            ?.findViewById<android.widget.TextView>(R.id.tv_setting_subtitle)?.text = subtitle
+    }
+
+    setSubtitle(R.id.setting_force_tv, if (forceTvMode) "Aktif" else "Nonaktif")
+    setSubtitle(R.id.setting_player, prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer")
+    setSubtitle(R.id.setting_orientation, prefs.getString("orientation", "Sensor Landscape") ?: "Sensor Landscape")
+    setSubtitle(R.id.setting_acceleration, prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)")
+    setSubtitle(R.id.setting_aspect_ratio, prefs.getString("aspect_ratio", "Fit") ?: "Fit")
+
+    var minutes = prefs.getInt("idle_close_minutes", -1)
+    if (minutes < 0) {
+        minutes = (prefs.getInt("idle_close_hours", 0).coerceAtLeast(0)) * 60
+    }
+    val idleLabel = if (minutes <= 0) "Off" else if (minutes < 60) "$minutes Menit" else "${minutes / 60} Jam"
+    setSubtitle(R.id.setting_idle, "Jika tidak ada interaksi: $idleLabel")
 }
