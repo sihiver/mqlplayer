@@ -36,8 +36,7 @@
             android:layout_marginBottom="12dp"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:nextFocusLeft="@+id/nav_add"
-            android:nextFocusUp="@+id/tab_manual" />
+            android:nextFocusLeft="@+id/nav_add" />
 
         <TextView
             android:id="@+id/tab_m3u"
@@ -66,8 +65,7 @@
             android:textSize="18sp"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:nextFocusLeft="@+id/nav_add"
-            android:nextFocusDown="@+id/tab_json" />
+            android:nextFocusLeft="@+id/nav_add" />
             
     </LinearLayout>
 

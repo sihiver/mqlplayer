@@ -2108,6 +2108,30 @@ private fun setupSettingsUi(
         item?.setOnClickListener { onClick() }
     }
 
+    val tabGeneral = view.findViewById<android.widget.TextView>(R.id.tab_settings_general)
+    val tabVideo = view.findViewById<android.widget.TextView>(R.id.tab_settings_video)
+    val tabSystem = view.findViewById<android.widget.TextView>(R.id.tab_settings_system)
+
+    val layoutGeneral = view.findViewById<android.view.View>(R.id.layout_settings_general)
+    val layoutVideo = view.findViewById<android.view.View>(R.id.layout_settings_video)
+    val layoutSystem = view.findViewById<android.view.View>(R.id.layout_settings_system)
+
+    fun selectTab(index: Int) {
+        tabGeneral?.isSelected = index == 0
+        tabVideo?.isSelected = index == 1
+        tabSystem?.isSelected = index == 2
+
+        layoutGeneral?.visibility = if (index == 0) android.view.View.VISIBLE else android.view.View.GONE
+        layoutVideo?.visibility = if (index == 1) android.view.View.VISIBLE else android.view.View.GONE
+        layoutSystem?.visibility = if (index == 2) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
+    tabGeneral?.setOnClickListener { selectTab(0) }
+    tabVideo?.setOnClickListener { selectTab(1) }
+    tabSystem?.setOnClickListener { selectTab(2) }
+
+    selectTab(0)
+
     // Force TV
     setItem(R.id.setting_force_tv, "Mode TV paksa (pratinjau)") {
         val current = prefs.getBoolean("force_tv_mode", false)
