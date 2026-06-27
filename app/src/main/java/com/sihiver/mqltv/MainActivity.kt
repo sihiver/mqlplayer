@@ -2,16 +2,31 @@ package com.sihiver.mqltv
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.os.ConfigurationCompat
+import androidx.core.content.edit
+import android.widget.Toast
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,8 +46,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Refresh
@@ -97,14 +110,15 @@ import androidx.tv.material3.*
 import androidx.compose.material3.Card as Material3Card
 import androidx.compose.material3.CardDefaults as Material3CardDefaults
 import androidx.compose.material3.Text as Material3Text
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.ui.theme.MQLTVTheme
-import java.text.SimpleDateFormat
-import java.util.Date
+import com.sihiver.mqltv.tv.TvHomeRecommendations
 import java.util.Locale
 
 private const val PREFS_VIDEO_SETTINGS = "video_settings"
@@ -118,7 +132,7 @@ private val AppGlobalBackgroundBrush = Brush.verticalGradient(
     )
 )
 
-@androidx.media3.common.util.UnstableApi
+@OptIn(UnstableApi::class)
 class MainActivity : ComponentActivity() {
     private var expiryWatcherJob: Job? = null
     private var playlistAutoRefreshJob: Job? = null
@@ -128,7 +142,7 @@ class MainActivity : ComponentActivity() {
         playlistAutoRefreshJob = lifecycleScope.launch {
             val intervalMs = 5 * 60 * 1000L
             // Tunda sedikit agar UI sudah muncul saat pertama buka app.
-            delay(15_000)
+            delay(15_000.milliseconds)
             while (true) {
                 if (!AuthRepository.isLoggedIn(this@MainActivity)) return@launch
 
@@ -141,7 +155,7 @@ class MainActivity : ComponentActivity() {
                                 (playlistUrl.trim() == authPlaylist ||
                                     playlistUrl.trim().replace("/playlist.m3u", "/playlist.json", ignoreCase = true) ==
                                     authPlaylist.replace("/playlist.m3u", "/playlist.json", ignoreCase = true))
-                            android.util.Log.d("MainActivity", "Auto-refreshing playlist from: $playlistUrl (forceFull=$isAccountPlaylist)")
+                            Log.d("MainActivity", "Auto-refreshing playlist from: $playlistUrl (forceFull=$isAccountPlaylist)")
                             ChannelRepository.refreshPlaylistFromServer(
                                 this@MainActivity,
                                 playlistUrl,
@@ -150,10 +164,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e("MainActivity", "Auto-refresh failed", e)
+                    Log.e("MainActivity", "Auto-refresh failed", e)
                 }
 
-                delay(intervalMs)
+                delay(intervalMs.milliseconds)
             }
         }
     }
@@ -178,7 +192,7 @@ class MainActivity : ComponentActivity() {
 
             // Tunda probe network — jangan langsung saat buka app supaya UI sempat muncul
             // dan tidak salah anggap expired hanya karena cache stale atau network flaky sesaat.
-            delay(60_000)
+            delay(60_000.milliseconds)
 
             while (true) {
                 if (!AuthRepository.isLoggedIn(this@MainActivity)) {
@@ -211,7 +225,7 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
 
-                delay(30_000)
+                delay(30_000.milliseconds)
             }
         }
     }
@@ -244,7 +258,7 @@ class MainActivity : ComponentActivity() {
         AuthRepository.markNotExpiredServer(this)
 
         // Make status bar transparent with light icons (for dark theme)
-        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
+        WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false // Light icons for dark theme
         }
 
@@ -273,7 +287,7 @@ class MainActivity : ComponentActivity() {
                     // Dismiss splash di frame pertama (loading screen sudah terrender)
                     uiReadyForSplash = true
                     // Biarkan loading screen tampil sebentar sebelum JIT compilation dimulai
-                    kotlinx.coroutines.delay(300)
+                    delay(300.milliseconds)
                     uiReady = true
                 }
 
@@ -290,11 +304,11 @@ class MainActivity : ComponentActivity() {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
-                            androidx.compose.foundation.Image(
+                            Image(
                                 painter = painterResource(id = R.drawable.splash_icon),
                                 contentDescription = null,
                                 modifier = Modifier.size(72.dp),
-                                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFF4FC3F7))
+                                colorFilter = ColorFilter.tint(Color(0xFF4FC3F7))
                             )
                             Material3Text(
                                 text = "MQLTV",
@@ -313,9 +327,9 @@ class MainActivity : ComponentActivity() {
                     return@MQLTVTheme
                 }
 
-                var selectedTab by remember { mutableStateOf(0) }
+                var selectedTab by remember { mutableIntStateOf(0) }
                 var showExitDialog by remember { mutableStateOf(false) }
-                val prefs = remember { getSharedPreferences(PREFS_VIDEO_SETTINGS, Context.MODE_PRIVATE) }
+                val prefs = remember { getSharedPreferences(PREFS_VIDEO_SETTINGS, MODE_PRIVATE) }
                 var forceTvMode by remember { mutableStateOf(prefs.getBoolean(KEY_FORCE_TV_MODE, false)) }
                 val actualTvDevice = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
                 val isTvDevice = actualTvDevice || forceTvMode
@@ -326,10 +340,10 @@ class MainActivity : ComponentActivity() {
                     AuthRepository.logout(this@MainActivity)
                     ChannelRepository.clearPlaylistUrls(this@MainActivity)
 
-                    android.widget.Toast.makeText(
+                    Toast.makeText(
                         this@MainActivity,
                         "Logged out",
-                        android.widget.Toast.LENGTH_SHORT
+                        Toast.LENGTH_SHORT
                     ).show()
 
                     startActivity(Intent(this@MainActivity, LoginActivity::class.java))
@@ -385,7 +399,7 @@ class MainActivity : ComponentActivity() {
                                                 PortraitLiveGuideActivity.createIntent(this@MainActivity, channel.id)
                                             )
                                         } else {
-                                            val prefs = getSharedPreferences("video_settings", android.content.Context.MODE_PRIVATE)
+                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
                                             val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
                                             val intent = when (playerType) {
                                                 "VLC" -> Intent(this@MainActivity, PlayerActivityVLC::class.java)
@@ -396,7 +410,7 @@ class MainActivity : ComponentActivity() {
                                             startActivity(intent)
                                         }
                                     } catch (e: Exception) {
-                                        android.util.Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                        Log.e("MainActivity", "Error starting PlayerActivity", e)
                                     }
                                 }
                             )
@@ -409,7 +423,7 @@ class MainActivity : ComponentActivity() {
                                                 PortraitLiveGuideActivity.createIntent(this@MainActivity, channel.id)
                                             )
                                         } else {
-                                            val prefs = getSharedPreferences("video_settings", android.content.Context.MODE_PRIVATE)
+                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
                                             val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
                                             val intent = when (playerType) {
                                                 "VLC" -> Intent(this@MainActivity, PlayerActivityVLC::class.java)
@@ -420,7 +434,7 @@ class MainActivity : ComponentActivity() {
                                             startActivity(intent)
                                         }
                                     } catch (e: Exception) {
-                                        android.util.Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                        Log.e("MainActivity", "Error starting PlayerActivity", e)
                                     }
                                 }
                             )
@@ -430,10 +444,10 @@ class MainActivity : ComponentActivity() {
                             4 -> SettingsScreen(
                                 onClearPlaylist = {
                                     ChannelRepository.clearAllChannels(this@MainActivity)
-                                    android.widget.Toast.makeText(
+                                    Toast.makeText(
                                         this@MainActivity,
                                         "Playlist cleared",
-                                        android.widget.Toast.LENGTH_SHORT
+                                        Toast.LENGTH_SHORT
                                     ).show()
                                 },
                                 onLogout = {
@@ -442,7 +456,7 @@ class MainActivity : ComponentActivity() {
                                 forceTvMode = forceTvMode,
                                 onForceTvModeChanged = { enabled ->
                                     forceTvMode = enabled
-                                    prefs.edit().putBoolean(KEY_FORCE_TV_MODE, enabled).apply()
+                                    prefs.edit { putBoolean(KEY_FORCE_TV_MODE, enabled) }
                                 },
                             )
                         }
@@ -475,7 +489,7 @@ class MainActivity : ComponentActivity() {
                     fun requestCollapseLater() {
                         collapseJob?.cancel()
                         collapseJob = scope.launch {
-                            delay(250)
+                            delay(250.milliseconds)
                             sidebarExpanded = false
                         }
                     }
@@ -499,7 +513,7 @@ class MainActivity : ComponentActivity() {
                                         try {
                                             ChannelRepository.addToRecentlyWatched(this@MainActivity, channel.id)
 
-                                            val prefs = getSharedPreferences("video_settings", android.content.Context.MODE_PRIVATE)
+                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
                                             val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
 
                                             val intent = when (playerType) {
@@ -510,7 +524,7 @@ class MainActivity : ComponentActivity() {
                                             intent.putExtra("CHANNEL_ID", channel.id)
                                             startActivity(intent)
                                         } catch (e: Exception) {
-                                            android.util.Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                            Log.e("MainActivity", "Error starting PlayerActivity", e)
                                         }
                                     },
                                     headerSearchFocusRequester = headerSearchFocusRequester,
@@ -523,7 +537,7 @@ class MainActivity : ComponentActivity() {
                                         try {
                                             ChannelRepository.addToRecentlyWatched(this@MainActivity, channel.id)
 
-                                            val prefs = getSharedPreferences("video_settings", android.content.Context.MODE_PRIVATE)
+                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
                                             val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
 
                                             val intent = when (playerType) {
@@ -534,7 +548,7 @@ class MainActivity : ComponentActivity() {
                                             intent.putExtra("CHANNEL_ID", channel.id)
                                             startActivity(intent)
                                         } catch (e: Exception) {
-                                            android.util.Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                            Log.e("MainActivity", "Error starting PlayerActivity", e)
                                         }
                                     },
                                     headerSearchFocusRequester = headerSearchFocusRequester,
@@ -548,10 +562,10 @@ class MainActivity : ComponentActivity() {
                                 4 -> SettingsScreen(
                                     onClearPlaylist = {
                                         ChannelRepository.clearAllChannels(this@MainActivity)
-                                        android.widget.Toast.makeText(
+                                        Toast.makeText(
                                             this@MainActivity,
                                             "Playlist cleared",
-                                            android.widget.Toast.LENGTH_SHORT
+                                            Toast.LENGTH_SHORT
                                         ).show()
                                     },
                                     onLogout = {
@@ -560,7 +574,7 @@ class MainActivity : ComponentActivity() {
                                     forceTvMode = forceTvMode,
                                     onForceTvModeChanged = { enabled ->
                                         forceTvMode = enabled
-                                        prefs.edit().putBoolean(KEY_FORCE_TV_MODE, enabled).apply()
+                                        prefs.edit { putBoolean(KEY_FORCE_TV_MODE, enabled) }
                                     },
                                 )
                             }
@@ -647,7 +661,6 @@ class MainActivity : ComponentActivity() {
 
                             @Composable
                             fun TvMenuItem(
-                                index: Int,
                                 label: String,
                                 icon: @Composable () -> Unit,
                                 selected: Boolean,
@@ -760,7 +773,6 @@ class MainActivity : ComponentActivity() {
                             }
 
                             TvMenuItem(
-                                index = 0,
                                 label = "Live",
                                 icon = {
                                     Icon(
@@ -773,7 +785,6 @@ class MainActivity : ComponentActivity() {
                                 onClick = { selectedTab = 0 }
                             )
                             TvMenuItem(
-                                index = 1,
                                 label = "MOVIES",
                                 icon = {
                                     Icon(
@@ -786,7 +797,6 @@ class MainActivity : ComponentActivity() {
                                 onClick = { selectedTab = 1 }
                             )
                             TvMenuItem(
-                                index = 2,
                                 label = "Add",
                                 icon = {
                                     Icon(
@@ -805,7 +815,6 @@ class MainActivity : ComponentActivity() {
                             Spacer(modifier = Modifier.weight(1f))
 
                             TvMenuItem(
-                                index = 3,
                                 label = "Profile",
                                 icon = {
                                     Icon(
@@ -818,7 +827,6 @@ class MainActivity : ComponentActivity() {
                                 onClick = { selectedTab = 3 }
                             )
                             TvMenuItem(
-                                index = 4,
                                 label = "Settings",
                                 icon = {
                                     Icon(
@@ -899,7 +907,7 @@ class MainActivity : ComponentActivity() {
     }
     
     override fun onUserLeaveHint() {
-        com.sihiver.mqltv.tv.TvHomeRecommendations.syncForLauncherRefreshBlocking(applicationContext)
+        TvHomeRecommendations.syncForLauncherRefreshBlocking(applicationContext)
         super.onUserLeaveHint()
     }
 
@@ -912,12 +920,12 @@ class MainActivity : ComponentActivity() {
                 try {
                     ChannelRepository.syncAccountPlaylistJsonDrm(this@MainActivity)
                 } catch (e: Exception) {
-                    android.util.Log.w("MainActivity", "syncAccountPlaylistJsonDrm failed", e)
+                    Log.w("MainActivity", "syncAccountPlaylistJsonDrm failed", e)
                 }
             }
         }
         ChannelRepository.loadRecentlyWatched(this)
-        com.sihiver.mqltv.tv.TvHomeRecommendations.syncAsync(this, activity = this)
+        TvHomeRecommendations.syncAsync(this, activity = this)
         startExpiryWatcher()
         startPlaylistAutoRefresh()
     }
@@ -930,27 +938,15 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun CenterMessage(message: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppGlobalBackgroundBrush),
-        contentAlignment = Alignment.Center
-    ) {
-        Material3Text(
-            text = message,
-            fontSize = 20.sp,
-            color = Color.Gray
-        )
-    }
-}
-
-@Composable
 fun ProfileScreen(
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
     val isTvMode = LocalIsTvMode.current
+    val configuration = LocalConfiguration.current
+    val locale = remember(configuration) {
+        ConfigurationCompat.getLocales(configuration).get(0) ?: Locale.getDefault()
+    }
 
     val username = AuthRepository.getUsername(context)
     val expiresAtRaw = AuthRepository.getExpiresAtRaw(context)
@@ -984,7 +980,7 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Material3Text(
-                    text = label.uppercase(Locale.getDefault()),
+                    text = label.uppercase(locale),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF888888),
@@ -1597,7 +1593,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    prefs.edit().putString("orientation", option).apply()
+                                    prefs.edit { putString("orientation", option) }
                                     showOrientationDialog = false
                                 }
                                 .padding(vertical = 12.dp),
@@ -1606,7 +1602,7 @@ fun SettingsScreen(
                             RadioButton(
                                 selected = option == currentOrientation,
                                 onClick = {
-                                    prefs.edit().putString("orientation", option).apply()
+                                    prefs.edit { putString("orientation", option) }
                                     showOrientationDialog = false
                                 },
                                 colors = RadioButtonDefaults.colors(
@@ -1644,7 +1640,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    prefs.edit().putString("acceleration", option).apply()
+                                    prefs.edit { putString("acceleration", option) }
                                     showAccelerationDialog = false
                                 }
                                 .padding(vertical = 12.dp),
@@ -1653,7 +1649,7 @@ fun SettingsScreen(
                             RadioButton(
                                 selected = option == currentAcceleration,
                                 onClick = {
-                                    prefs.edit().putString("acceleration", option).apply()
+                                    prefs.edit { putString("acceleration", option) }
                                     showAccelerationDialog = false
                                 },
                                 colors = RadioButtonDefaults.colors(
@@ -1691,7 +1687,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    prefs.edit().putString("aspect_ratio", option).apply()
+                                    prefs.edit { putString("aspect_ratio", option) }
                                     showAspectRatioDialog = false
                                 }
                                 .padding(vertical = 12.dp),
@@ -1700,7 +1696,7 @@ fun SettingsScreen(
                             RadioButton(
                                 selected = option == currentAspectRatio,
                                 onClick = {
-                                    prefs.edit().putString("aspect_ratio", option).apply()
+                                    prefs.edit { putString("aspect_ratio", option) }
                                     showAspectRatioDialog = false
                                 },
                                 colors = RadioButtonDefaults.colors(
@@ -1738,7 +1734,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    prefs.edit().putString("player_type", option).apply()
+                                    prefs.edit { putString("player_type", option) }
                                     showPlayerDialog = false
                                 }
                                 .padding(vertical = 12.dp),
@@ -1747,7 +1743,7 @@ fun SettingsScreen(
                             RadioButton(
                                 selected = option == currentPlayer,
                                 onClick = {
-                                    prefs.edit().putString("player_type", option).apply()
+                                    prefs.edit { putString("player_type", option) }
                                     showPlayerDialog = false
                                 },
                                 colors = RadioButtonDefaults.colors(
@@ -1795,7 +1791,7 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    prefs.edit().putInt("idle_close_minutes", minutes).apply()
+                                    prefs.edit { putInt("idle_close_minutes", minutes) }
                                     showIdleCloseDialog = false
                                 }
                                 .padding(vertical = 12.dp),
@@ -1804,7 +1800,7 @@ fun SettingsScreen(
                             RadioButton(
                                 selected = minutes == currentIdleCloseMinutes,
                                 onClick = {
-                                    prefs.edit().putInt("idle_close_minutes", minutes).apply()
+                                    prefs.edit { putInt("idle_close_minutes", minutes) }
                                     showIdleCloseDialog = false
                                 },
                                 colors = RadioButtonDefaults.colors(
@@ -1861,12 +1857,12 @@ fun LiveChannelsScreen(
     val context = LocalContext.current
     var channels by remember { mutableStateOf(ChannelRepository.getAllChannels()) }
     val channelsRevision by ChannelRepository.channelsRevision.collectAsState(initial = 0)
-    var refreshKey by remember { mutableStateOf(0) }
+    var refreshKey by remember { mutableIntStateOf(0) }
 
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
                 refreshKey++
             }
         }
@@ -1973,11 +1969,8 @@ private fun LiveStyleCategoryGridScreen(
         }
 
     // FocusRequester per kategori dijaga stabil (tidak di-reset tiap refresh daftar tab).
-    val tabFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    for (category in categoryTabs) {
-        if (!tabFocusRequesters.containsKey(category)) {
-            tabFocusRequesters[category] = FocusRequester()
-        }
+    val tabFocusRequesters = remember(categoryTabs) {
+        categoryTabs.associateWith { FocusRequester() }
     }
     // Baca selectedCategory saat dipanggil — fokus+scroll ke tab yang sedang aktif (filter).
     // Dipakai dari baris pertama grid (UP) dan dari header (DOWN); hindari traversal spasial yang salah.
@@ -1988,7 +1981,7 @@ private fun LiveStyleCategoryGridScreen(
             runCatching { fr.requestFocus() }
         }
         scope.launch {
-            kotlinx.coroutines.delay(48)
+            delay(48.milliseconds)
             val idx = categoryTabs.indexOf(selectedCategory).coerceAtLeast(0)
             val stridePx = with(density) { 132.dp.roundToPx() }
             val target = (idx * stridePx).coerceIn(0, tabRowScrollState.maxValue)
@@ -2041,15 +2034,15 @@ private fun LiveStyleCategoryGridScreen(
                         color = Color.Gray,
                         fontSize = 13.sp
                     )
-                    androidx.compose.material3.OutlinedTextField(
+                    OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         singleLine = true,
-                        label = { androidx.compose.material3.Text("Nama channel") },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                        label = { Material3Text("Nama channel") },
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Search
                         ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        keyboardActions = KeyboardActions(
                             onSearch = {
                                 val q = searchQuery.trim()
                                 val results = if (q.isBlank()) emptyList() else channelPool.filter {
@@ -2458,7 +2451,7 @@ private fun formatLiveCategoryTabLabel(rawCategory: String): String {
         .replace("-", " ")
         .replace(Regex("\\s+"), " ")
 
-    val lower = normalized.lowercase(Locale.getDefault())
+    val lower = normalized.lowercase(Locale.ROOT)
     return when (lower) {
         "kids" -> "Kids"
         "knowledge" -> "Knowledge"
@@ -2472,7 +2465,7 @@ private fun formatLiveCategoryTabLabel(rawCategory: String): String {
             .filter { it.isNotBlank() }
             .joinToString(" ") { word ->
                 word.replaceFirstChar { ch ->
-                    if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
+                    if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
                 }
             }
     }
@@ -2546,7 +2539,7 @@ private fun LiveChannelGridCard(
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
                     .background(Color.White)
-                    .padding(10.dp),
+                    .padding(0.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (channel.logo.isNotBlank()) {
@@ -2558,8 +2551,7 @@ private fun LiveChannelGridCard(
                             .build(),
                         contentDescription = channel.name,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp),
+                            .fillMaxSize(),
                         contentScale = ContentScale.Fit
                     )
                 } else {
@@ -2603,12 +2595,12 @@ fun MovieChannelsScreen(
     val context = LocalContext.current
     var channels by remember { mutableStateOf(ChannelRepository.getAllChannels()) }
     val channelsRevision by ChannelRepository.channelsRevision.collectAsState(initial = 0)
-    var refreshKey by remember { mutableStateOf(0) }
+    var refreshKey by remember { mutableIntStateOf(0) }
 
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
                 refreshKey++
             }
         }
@@ -2708,310 +2700,6 @@ fun FullChannelListScreen(
                     isFirstGridRow = isFirstGridRow,
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun ChannelListItem(channel: Channel, onClick: (Channel) -> Unit) {
-    val isTv = LocalIsTvMode.current
-    val context = LocalContext.current
-
-    Material3Card(
-        onClick = { onClick(channel) },
-        modifier = Modifier.fillMaxWidth(),
-        colors = Material3CardDefaults.cardColors(
-            containerColor = Color(0xFF1E1E1E)
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Logo or icon
-            if (channel.logo.isNotEmpty()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(channel.logo)
-                        .crossfade(true)
-                        .allowHardware(!isTv)
-                        .build(),
-                    contentDescription = channel.name,
-                    modifier = Modifier
-                        .size(60.dp)
-                        .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(60.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF1565C0)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-            }
-            
-            Spacer(modifier = Modifier.width(12.dp))
-            
-            // Channel info
-            Column(modifier = Modifier.weight(1f)) {
-                Material3Text(
-                    text = channel.name,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                if (channel.category.isNotEmpty()) {
-                    Material3Text(
-                        text = channel.category,
-                        fontSize = 14.sp,
-                        color = Color.Gray
-                    )
-                }
-            }
-            
-            // Arrow
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = "Play",
-                tint = Color(0xFF2196F3),
-                modifier = Modifier.size(24.dp)
-            )
-        }
-    }
-}
-
-@Composable
-fun ChannelCardCompact(
-    channel: Channel,
-    onClick: (Channel) -> Unit,
-    modifier: Modifier = Modifier,
-    onFavoriteClick: () -> Unit = {},
-    isFavorite: Boolean = false
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val isTv = LocalIsTvMode.current
-    val context = LocalContext.current
-    val cardWidth = if (isTv) 180.dp else 120.dp
-    val cardHeight = if (isTv) 200.dp else 140.dp
-    
-    Material3Card(
-        onClick = { onClick(channel) },
-        modifier = modifier
-            .width(cardWidth)
-            .height(cardHeight)
-            .onFocusChanged { isFocused = it.isFocused }
-            .onKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    when (event.key) {
-                        Key.Enter, Key.DirectionCenter, Key.NumPadEnter -> {
-                            onClick(channel)
-                            true
-                        }
-                        else -> false
-                    }
-                } else false
-            }
-            .focusable(),
-        shape = RoundedCornerShape(8.dp),
-        colors = Material3CardDefaults.cardColors(
-            containerColor = Color(0xFF2A2A2A)
-        ),
-        border = if (isFocused) BorderStroke(3.dp, Color(0xFFE50914)) else null
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Logo/Icon - always show placeholder behind
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        when {
-                            channel.category.contains("sport", ignoreCase = true) -> Color(0xFF1B5E20)
-                            channel.category.contains("news", ignoreCase = true) -> Color(0xFFB71C1C)
-                            channel.category.contains("movie", ignoreCase = true) -> Color(0xFF4A148C)
-                            channel.category.contains("kids", ignoreCase = true) -> Color(0xFFFF6F00)
-                            channel.category.contains("music", ignoreCase = true) -> Color(0xFF00838F)
-                            else -> Color(0xFF1565C0)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                // Show first letter of channel name as fallback
-                Material3Text(
-                    text = channel.name.take(2).uppercase(),
-                    fontSize = if (isTv) 34.sp else 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.5f)
-                )
-            }
-            
-            // Logo image on top
-            if (channel.logo.isNotEmpty()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(channel.logo)
-                        .crossfade(true)
-                        .allowHardware(!isTv)
-                        .build(),
-                    contentDescription = channel.name,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp)),
-                    contentScale = ContentScale.Crop
-                )
-            }
-            
-            // Focus indicator overlay
-            if (isFocused) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.White.copy(alpha = 0.1f))
-                )
-            }
-            
-            // Channel name overlay (bottom)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(if (isFocused) Color(0xFFE50914).copy(alpha = 0.9f) else Color.Black.copy(alpha = 0.7f))
-                    .padding(8.dp)
-            ) {
-                Material3Text(
-                    text = channel.name,
-                    fontSize = if (isTv) 14.sp else 12.sp,
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-fun ChannelCard(
-    channel: Channel,
-    onClick: () -> Unit,
-    isTV: Boolean = false
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
-    
-    if (isTV) {
-        // Use TV Material3 Card for TV
-        Card(
-            onClick = {
-                android.util.Log.d("ChannelCard", "TV Card onClick triggered for: ${channel.name}")
-                onClick()
-            },
-            modifier = Modifier
-                .aspectRatio(1f)
-                .focusRequester(focusRequester)
-                .onFocusChanged { isFocused = it.isFocused }
-                .focusable(),
-            shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
-            colors = CardDefaults.colors(
-                containerColor = if (isFocused) Color(0xFF3A3A3A) else Color(0xFF2A2A2A),
-                focusedContainerColor = Color(0xFF3A3A3A)
-            ),
-            border = CardDefaults.border(
-                focusedBorder = Border(
-                    border = BorderStroke(width = 3.dp, color = Color(0xFF00BCD4))
-                )
-            ),
-            scale = CardDefaults.scale(focusedScale = 1.05f)
-        ) {
-            ChannelCardContent(channel)
-        }
-    } else {
-        // Use regular Material3 Card for smartphone
-        Material3Card(
-            onClick = {
-                android.util.Log.d("ChannelCard", "Material3 Card onClick triggered for: ${channel.name}")
-                onClick()
-            },
-            modifier = Modifier.aspectRatio(1f),
-            shape = RoundedCornerShape(12.dp),
-            colors = Material3CardDefaults.cardColors(
-                containerColor = Color(0xFF2A2A2A)
-            )
-        ) {
-            ChannelCardContent(channel)
-        }
-    }
-}
-
-@Composable
-fun ChannelCardContent(channel: Channel) {
-    val isTv = LocalIsTvMode.current
-    val context = LocalContext.current
-
-    Box(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // Channel Logo/Thumbnail
-        if (channel.logo.isNotEmpty()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(channel.logo)
-                    .crossfade(true)
-                    .allowHardware(!isTv)
-                    .build(),
-                contentDescription = channel.name,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(12.dp)),
-                contentScale = ContentScale.Crop
-            )
-        }
-        
-        // Overlay gradient and text
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Color.Black.copy(alpha = 0.5f),
-                    RoundedCornerShape(12.dp)
-                )
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Category badge
-            Text(
-                text = channel.category,
-                fontSize = 12.sp,
-                color = Color(0xFF00BCD4),
-                modifier = Modifier
-                    .background(
-                        Color(0xFF00BCD4).copy(alpha = 0.2f),
-                        RoundedCornerShape(4.dp)
-                    )
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-            
-            // Channel name
-            Text(
-                text = channel.name,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Start
-            )
         }
     }
 }

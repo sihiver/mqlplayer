@@ -1,7 +1,11 @@
 package com.sihiver.mqltv.repository
 
 import android.content.Context
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.model.Channel
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -220,7 +224,7 @@ object ChannelRepository {
     /** Dipanggil dari ChannelListActivity saat user memilih channel — sinkron tab Live. */
     fun setPendingLiveGridCategoryTab(context: Context, categoryTabKey: String) {
         context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
-            .edit().putString(KEY_PENDING_LIVE_GRID_CATEGORY_TAB, categoryTabKey).apply()
+            .edit { putString(KEY_PENDING_LIVE_GRID_CATEGORY_TAB, categoryTabKey) }
     }
 
     fun peekPendingLiveGridCategoryTab(context: Context): String? {
@@ -230,13 +234,13 @@ object ChannelRepository {
 
     fun clearPendingLiveGridCategoryTab(context: Context) {
         context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
-            .edit().remove(KEY_PENDING_LIVE_GRID_CATEGORY_TAB).apply()
+            .edit { remove(KEY_PENDING_LIVE_GRID_CATEGORY_TAB) }
     }
 
     /** Tab Live yang aktif saat user tap channel mem-buka player — dipakai ChannelListActivity overlay. */
     fun setLastLiveGridTabWhenOpeningPlayer(context: Context, liveScreenSelectedCategory: String) {
         context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
-            .edit().putString(KEY_LAST_LIVE_GRID_TAB_FOR_PLAYER, liveScreenSelectedCategory).apply()
+            .edit { putString(KEY_LAST_LIVE_GRID_TAB_FOR_PLAYER, liveScreenSelectedCategory) }
     }
 
     /** Tab Live terakhir saat buka player (tidak dihapus — dipakai zapping/nomor channel). */
@@ -509,6 +513,7 @@ object ChannelRepository {
      * Sinkron penuh playlist v216: tambah / ubah / hapus channel yang tidak ada lagi di JSON.
      */
     /** Tanpa query window `?start=&end=` agar iNews dll. tetap cocok saat refresh JSON. */
+    @OptIn(UnstableApi::class)
     private fun streamUrlIdentity(url: String): String {
         val trimmed = url.trim()
         return if (com.sihiver.mqltv.playback.DrmPlaybackHelper.isDashMpdUrl(trimmed)) {
@@ -927,7 +932,7 @@ object ChannelRepository {
                         if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
                         apply()
                     }
-                    _channelsRevision.value = _channelsRevision.value + 1
+                    _channelsRevision.value++
                     if (count > 0) {
                         afterPlaylistDataChanged(context)
                     }
@@ -945,7 +950,7 @@ object ChannelRepository {
                         if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
                         apply()
                     }
-                    _channelsRevision.value = _channelsRevision.value + 1
+                    _channelsRevision.value++
                     if (count > 0) {
                         afterPlaylistDataChanged(context)
                     }
@@ -1176,7 +1181,7 @@ object ChannelRepository {
             refreshPlaylistFromServer(context, jsonUrl, forceFullFetch = true)
         }
         loadChannels(context)
-        _channelsRevision.value = _channelsRevision.value + 1
+        _channelsRevision.value++
     }
 
     suspend fun syncAllPlaylistsFromServer(context: Context, forceFullFetch: Boolean = true) {
@@ -1218,7 +1223,7 @@ object ChannelRepository {
             }
         }
         loadChannels(context)
-        _channelsRevision.value = _channelsRevision.value + 1
+        _channelsRevision.value++
         afterPlaylistDataChanged(context)
     }
 
@@ -1276,7 +1281,9 @@ object ChannelRepository {
         if (AuthRepository.isLoggedIn(context)) {
             val accountUrl = AuthRepository.getResolvedPlaylistUrl(context).trim()
             if (accountUrl.isNotBlank() && currentSet.remove(DEFAULT_SAMPLE_PLAYLIST_URL)) {
-                prefs.edit().putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet)).apply()
+                prefs.edit {
+                    putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet))
+                }
             }
         }
 
@@ -1307,6 +1314,7 @@ object ChannelRepository {
         return ordered
     }
 
+    @OptIn(UnstableApi::class)
     fun addPlaylistUrl(context: Context, url: String) {
         val normalized = url.trim()
         if (normalized.isEmpty()) return
@@ -1314,12 +1322,13 @@ object ChannelRepository {
         val prefs = context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
         val currentSet = (prefs.getStringSet(KEY_PLAYLIST_URLS, emptySet()) ?: emptySet()).toMutableSet()
         currentSet.add(normalized)
-        prefs.edit()
-            .remove(KEY_PLAYLIST_URL_LEGACY)
-            .putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet))
-            .apply()
+        prefs.edit {
+            remove(KEY_PLAYLIST_URL_LEGACY)
+            putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet))
+        }
     }
 
+    @OptIn(UnstableApi::class)
     fun removePlaylistUrl(context: Context, url: String) {
         val normalized = url.trim()
         if (normalized.isEmpty()) return
@@ -1327,10 +1336,10 @@ object ChannelRepository {
         val prefs = context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
         val currentSet = (prefs.getStringSet(KEY_PLAYLIST_URLS, emptySet()) ?: emptySet()).toMutableSet()
         if (!currentSet.remove(normalized)) return
-        prefs.edit()
-            .remove(KEY_PLAYLIST_URL_LEGACY)
-            .putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet))
-            .apply()
+        prefs.edit {
+            remove(KEY_PLAYLIST_URL_LEGACY)
+            putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet))
+        }
     }
 
     /**
@@ -1350,10 +1359,10 @@ object ChannelRepository {
 
     fun clearPlaylistUrls(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
-        prefs.edit()
-            .remove(KEY_PLAYLIST_URL_LEGACY)
-            .remove(KEY_PLAYLIST_URLS)
-            .apply()
+        prefs.edit {
+            remove(KEY_PLAYLIST_URL_LEGACY)
+            remove(KEY_PLAYLIST_URLS)
+        }
     }
     
     fun saveChannels(context: Context) {
@@ -1381,7 +1390,7 @@ object ChannelRepository {
 
         loadRecentlyWatched(context)
         pruneRecentlyWatchedInMemory(context)
-        _channelsRevision.value = _channelsRevision.value + 1
+        _channelsRevision.value++
     }
 
     /**
@@ -1482,6 +1491,7 @@ object ChannelRepository {
     // Recently Watched functionality
     private val recentlyWatchedIds = mutableListOf<Int>()
     
+    @OptIn(UnstableApi::class)
     fun addToRecentlyWatched(context: Context, channelId: Int) {
         // Remove if already exists to move to front
         recentlyWatchedIds.remove(channelId)
@@ -1522,9 +1532,9 @@ object ChannelRepository {
     
     private fun saveRecentlyWatched(context: Context) {
         val prefs = context.getSharedPreferences("channels", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString("recently_watched", recentlyWatchedIds.joinToString(","))
-            .commit()
+        prefs.edit(commit = true) {
+            putString("recently_watched", recentlyWatchedIds.joinToString(","))
+        }
     }
 
     /**
@@ -1542,7 +1552,7 @@ object ChannelRepository {
         if (fromDisk != recentlyWatchedIds) {
             recentlyWatchedIds.clear()
             recentlyWatchedIds.addAll(fromDisk)
-            _recentlyWatchedRevision.value = _recentlyWatchedRevision.value + 1
+            _recentlyWatchedRevision.value++
         }
     }
     
@@ -1572,9 +1582,9 @@ object ChannelRepository {
     
     private fun saveFavorites(context: Context) {
         val prefs = context.getSharedPreferences("channels", Context.MODE_PRIVATE)
-        val editor = prefs.edit()
-        editor.putString("favorites", favoriteIds.joinToString(","))
-        editor.apply()
+        prefs.edit {
+            putString("favorites", favoriteIds.joinToString(","))
+        }
     }
     
     fun loadFavorites(context: Context) {

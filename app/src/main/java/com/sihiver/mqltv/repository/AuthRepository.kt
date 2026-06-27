@@ -3,6 +3,7 @@
 package com.sihiver.mqltv.repository
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +53,7 @@ object AuthRepository {
     suspend fun savePassword(context: Context, password: String) = withContext(Dispatchers.IO) {
         val trimmed = password.trim()
         if (trimmed.isBlank()) return@withContext
-        securePrefs(context).edit().putString(KEY_PASSWORD, trimmed).apply()
+        securePrefs(context).edit { putString(KEY_PASSWORD, trimmed) }
     }
 
     suspend fun getPassword(context: Context): String = withContext(Dispatchers.IO) {
@@ -187,7 +188,7 @@ object AuthRepository {
                         "AuthRepository",
                         "Recomputed expiresAtMillis from raw: raw='$raw', millis=$expiresAtMillis"
                     )
-                    prefs.edit().putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis).apply()
+                    prefs.edit { putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis) }
                 }
             }
         }
@@ -204,18 +205,18 @@ object AuthRepository {
 
     fun markExpiredServer(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean(KEY_IS_EXPIRED_SERVER, true)
-            .putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_IS_EXPIRED_SERVER, true)
+            putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+        }
     }
 
     fun markNotExpiredServer(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean(KEY_IS_EXPIRED_SERVER, false)
-            .putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_IS_EXPIRED_SERVER, false)
+            putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+        }
     }
 
     suspend fun probeExpiredFromPlaylistUrl(context: Context): Boolean {
@@ -282,7 +283,7 @@ object AuthRepository {
         val now = System.currentTimeMillis()
         if (now - last < minIntervalMs) return@withContext false
 
-        prefs.edit().putLong(KEY_LAST_LOGIN_PROBE_AT, now).apply()
+        prefs.edit { putLong(KEY_LAST_LOGIN_PROBE_AT, now) }
 
         // Prefer status endpoint if possible (no password needed)
         val appKey = getAppKey(context)
@@ -343,12 +344,12 @@ object AuthRepository {
                 val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
 
                 val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                prefs.edit()
-                    .putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
-                    .putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
-                    .putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
-                    .putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
-                    .apply()
+                prefs.edit {
+                    putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
+                    putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
+                    putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
+                    putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+                }
 
                 if (isExpired) {
                     android.util.Log.w("AuthRepository", "Status probe indicates expired for appKey=$appKey")
@@ -368,9 +369,7 @@ object AuthRepository {
                     try {
                         val result = runProbe(httpBaseUrl)
                         context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                            .edit()
-                            .putString(KEY_SERVER_BASE_URL, httpBaseUrl)
-                            .apply()
+                            .edit { putString(KEY_SERVER_BASE_URL, httpBaseUrl) }
                         result
                     } catch (_: Exception) {
                         android.util.Log.w("AuthRepository", "Status probe failed: ${e.message}")
@@ -435,18 +434,16 @@ object AuthRepository {
             val token = json.optString("token", "").trim()
             if (token.isNotBlank()) {
                 context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_APP_KEY, token)
-                    .apply()
+                    .edit { putString(KEY_APP_KEY, token) }
             }
 
             val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
-                .putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
-                .putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
-                .putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
-                .apply()
+            prefs.edit {
+                putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
+                putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
+                putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
+                putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+            }
 
             if (isExpired) {
                 android.util.Log.w("AuthRepository", "Public login probe indicates expired. status=$status user=$username")
@@ -465,9 +462,7 @@ object AuthRepository {
                 try {
                     val result = runLogin(httpBaseUrl)
                     context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_SERVER_BASE_URL, httpBaseUrl)
-                        .apply()
+                        .edit { putString(KEY_SERVER_BASE_URL, httpBaseUrl) }
                     result
                 } catch (_: Exception) {
                     android.util.Log.w("AuthRepository", "Public login probe failed: ${e.message}")
@@ -627,9 +622,7 @@ object AuthRepository {
             if (usedBase.startsWith("https://")) {
                 val httpBase = "http://" + usedBase.removePrefix("https://")
                 context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_SERVER_BASE_URL, httpBase)
-                    .apply()
+                    .edit { putString(KEY_SERVER_BASE_URL, httpBase) }
                 usedBase = httpBase
                 try {
                     doLogin(usedBase)
@@ -718,18 +711,18 @@ object AuthRepository {
         }
 
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean(KEY_LOGGED_IN, true)
-            .putString(KEY_SERVER_BASE_URL, normalizedServerBaseUrl)
-            .putString(KEY_USERNAME, username.trim())
-            .putString(KEY_PLAYLIST_URL, playlistToStore)
-            .putString(KEY_APP_KEY, keyTrim)
-            .putLong(KEY_PLAYLIST_ID, if (pid > 0L) pid else -1L)
-            .putString(KEY_EXPIRES_AT_RAW, normalizedRaw)
-            .putLong(KEY_EXPIRES_AT_MILLIS, normalizedMillis)
-            .putBoolean(KEY_IS_EXPIRED_SERVER, isExpiredServer)
-            .putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_LOGGED_IN, true)
+            putString(KEY_SERVER_BASE_URL, normalizedServerBaseUrl)
+            putString(KEY_USERNAME, username.trim())
+            putString(KEY_PLAYLIST_URL, playlistToStore)
+            putString(KEY_APP_KEY, keyTrim)
+            putLong(KEY_PLAYLIST_ID, if (pid > 0L) pid else -1L)
+            putString(KEY_EXPIRES_AT_RAW, normalizedRaw)
+            putLong(KEY_EXPIRES_AT_MILLIS, normalizedMillis)
+            putBoolean(KEY_IS_EXPIRED_SERVER, isExpiredServer)
+            putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+        }
     }
 
     /**
@@ -738,25 +731,25 @@ object AuthRepository {
      */
     fun logout(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putBoolean(KEY_LOGGED_IN, false)
-            .remove(KEY_PLAYLIST_URL)
-            .remove(KEY_PLAYLIST_ID)
-            .remove(KEY_APP_KEY)
-            .remove(KEY_EXPIRES_AT_RAW)
-            .remove(KEY_EXPIRES_AT_MILLIS)
-            .remove(KEY_IS_EXPIRED_SERVER)
-            .remove(KEY_LAST_STATUS_CHECKED_AT)
-            .remove(KEY_LAST_LOGIN_PROBE_AT)
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_LOGGED_IN, false)
+            remove(KEY_PLAYLIST_URL)
+            remove(KEY_PLAYLIST_ID)
+            remove(KEY_APP_KEY)
+            remove(KEY_EXPIRES_AT_RAW)
+            remove(KEY_EXPIRES_AT_MILLIS)
+            remove(KEY_IS_EXPIRED_SERVER)
+            remove(KEY_LAST_STATUS_CHECKED_AT)
+            remove(KEY_LAST_LOGIN_PROBE_AT)
+        }
     }
 
     suspend fun clearSession(context: Context) = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
 
         try {
-            securePrefs(context).edit().clear().apply()
+            securePrefs(context).edit { clear() }
         } catch (_: Exception) {
         }
     }

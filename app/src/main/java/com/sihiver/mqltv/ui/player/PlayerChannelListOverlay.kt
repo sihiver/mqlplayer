@@ -68,7 +68,7 @@ private fun prioritizeOverlayCategoryNames(categories: List<String>): List<Strin
     for (label in priorityLabels) {
         val match = categories.firstOrNull { it.equals(label, ignoreCase = true) }
         if (match != null) {
-            val key = match.lowercase(Locale.getDefault())
+            val key = match.lowercase(Locale.ROOT)
             if (key !in usedLower) {
                 usedLower.add(key)
                 prioritized.add(match)
@@ -76,8 +76,8 @@ private fun prioritizeOverlayCategoryNames(categories: List<String>): List<Strin
         }
     }
     val rest = categories
-        .filter { it.lowercase(Locale.getDefault()) !in usedLower }
-        .sortedBy { it.lowercase(Locale.getDefault()) }
+        .filter { it.lowercase(Locale.ROOT) !in usedLower }
+        .sortedBy { it.lowercase(Locale.ROOT) }
     return prioritized + rest
 }
 
@@ -85,7 +85,7 @@ private fun buildCategoryKeys(allChannels: List<Channel>): List<String> {
     val categories = allChannels
         .map { it.category.trim() }
         .filter { it.isNotEmpty() }
-        .distinctBy { it.lowercase(Locale.getDefault()) }
+        .distinctBy { it.lowercase(Locale.ROOT) }
         .filterNot { it.contains("movie", ignoreCase = true) }
 
     val ordered = prioritizeOverlayCategoryNames(categories)

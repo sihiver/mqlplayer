@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import androidx.annotation.OptIn
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
@@ -62,7 +63,7 @@ object TvHomeRecommendations {
     }
 
     /** Sinkronkan saluran + program di background (panggil setelah menonton / onResume). */
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     fun syncAsync(context: Context, activity: Activity? = null) {
         if (!isSupported(context)) return
         val appContext = context.applicationContext
@@ -84,7 +85,7 @@ object TvHomeRecommendations {
      * Sync agresif saat user ke Home / app background — Google TV Launcher baru refresh
      * baris preview setelah app tidak foreground (bukan cukup upsert saat masih nonton).
      */
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     fun syncForLauncherRefresh(context: Context) {
         if (!isSupported(context)) return
         val appContext = context.applicationContext
@@ -103,7 +104,7 @@ object TvHomeRecommendations {
     }
 
     /** Sama [syncForLauncherRefresh] tetapi blocking — dipanggil dari [Activity.onUserLeaveHint]. */
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     fun syncForLauncherRefreshBlocking(context: Context) {
         if (!isSupported(context)) return
         runBlocking {
@@ -122,7 +123,7 @@ object TvHomeRecommendations {
     }
 
     /** Dipanggil dari [TvProgramsInitializeReceiver] saat app diinstal di TV. */
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     fun syncBlocking(context: Context) {
         if (!isSupported(context)) return
         runBlocking {
@@ -209,7 +210,7 @@ object TvHomeRecommendations {
         return ids
     }
 
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     private fun getOrCreatePreviewChannelId(context: Context): Long {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val savedId = prefs.getLong(KEY_CHANNEL_ID, -1L)
@@ -274,7 +275,7 @@ object TvHomeRecommendations {
         }
     }
 
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     private fun ensureChannelAndSyncPrograms(
         context: Context,
         fullReplacePrograms: Boolean,
@@ -318,7 +319,7 @@ object TvHomeRecommendations {
      * Metadata saluran preview. [DISPLAY_NAME] = judul baris "Terakhir Ditonton" di beranda TV;
      * [APP_LINK_TEXT] = teks saat fokus kartu app-link (launcher tertentu).
      */
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     private fun buildPreviewChannelValues(
         context: Context,
         recentCount: Int = 0,
@@ -354,7 +355,7 @@ object TvHomeRecommendations {
         return values
     }
 
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     private fun updatePreviewChannelMetadata(
         context: Context,
         tvChannelId: Long,
@@ -443,7 +444,7 @@ object TvHomeRecommendations {
         return map
     }
 
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     @SuppressLint("RestrictedApi")
     private fun syncPreviewPrograms(
         context: Context,
@@ -500,7 +501,7 @@ object TvHomeRecommendations {
         }
     }
 
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     @SuppressLint("RestrictedApi")
     private fun insertPreviewPrograms(
         context: Context,

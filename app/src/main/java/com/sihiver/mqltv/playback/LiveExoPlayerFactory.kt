@@ -2,6 +2,7 @@ package com.sihiver.mqltv.playback
 
 import android.content.Context
 import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -16,7 +17,7 @@ import com.sihiver.mqltv.service.PresenceManager
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 
 /** Bangun ExoPlayer untuk stream Live (inline halaman potret). Caller wajib [ExoPlayer.release]. */
-@UnstableApi
+@OptIn(UnstableApi::class)
 object LiveExoPlayerFactory {
 
     fun createExoPlayer(

@@ -1,5 +1,6 @@
 package com.sihiver.mqltv.playback
 
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 
@@ -41,7 +42,7 @@ object VideoDisplayHelper {
         }
     }
 
-    @UnstableApi
+    @OptIn(UnstableApi::class)
     fun exoResizeMode(
         userSetting: String,
         videoWidth: Int = 0,

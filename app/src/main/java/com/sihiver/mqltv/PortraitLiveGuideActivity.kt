@@ -12,6 +12,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.ui.live.PortraitLiveGuideScreen
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
 /**
  * Halaman potret (video + panduan) setelah user memilih channel di grid Live — hanya untuk perangkat non-TV.
  */
-@UnstableApi
+@OptIn(UnstableApi::class)
 class PortraitLiveGuideActivity : ComponentActivity() {
 
     companion object {

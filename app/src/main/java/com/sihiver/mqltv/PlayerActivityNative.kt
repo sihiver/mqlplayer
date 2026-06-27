@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
@@ -28,7 +29,7 @@ import com.sihiver.mqltv.ui.theme.MQLTVTheme
 import kotlinx.coroutines.launch
 import androidx.core.net.toUri
 
-@UnstableApi
+@OptIn(UnstableApi::class)
 class PlayerActivityNative : ComponentActivity() {
 
     private var videoView: VideoView? = null

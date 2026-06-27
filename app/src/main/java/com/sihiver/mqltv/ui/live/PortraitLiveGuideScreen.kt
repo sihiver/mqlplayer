@@ -1,4 +1,4 @@
-@file:androidx.media3.common.util.UnstableApi
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
 
 package com.sihiver.mqltv.ui.live
 
@@ -48,6 +48,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.os.ConfigurationCompat
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,7 +93,7 @@ private fun portraitCategoryLabel(rawCategory: String): String {
         .replace("_", " ")
         .replace("-", " ")
         .replace(Regex("\\s+"), " ")
-    val lower = normalized.lowercase(Locale.getDefault())
+    val lower = normalized.lowercase(Locale.ROOT)
     return when (lower) {
         "kids" -> "Kids"
         "knowledge" -> "Knowledge"
@@ -104,7 +107,7 @@ private fun portraitCategoryLabel(rawCategory: String): String {
             .filter { it.isNotBlank() }
             .joinToString(" ") { word ->
                 word.replaceFirstChar { ch ->
-                    if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
+                    if (ch.isLowerCase()) ch.titlecase(Locale.ROOT) else ch.toString()
                 }
             }
     }
@@ -246,6 +249,10 @@ fun PortraitLiveGuideScreen(
     onInlineFullscreenChanged: (isLandscape: Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val locale = remember(configuration) {
+        ConfigurationCompat.getLocales(configuration).get(0) ?: Locale.getDefault()
+    }
     val presenceManager = remember { PresenceManager(context.applicationContext) }
     val scope = rememberCoroutineScope()
 
@@ -271,7 +278,7 @@ fun PortraitLiveGuideScreen(
 
     var channels by remember { mutableStateOf(ChannelRepository.getAllChannels()) }
     val channelsRevision by ChannelRepository.channelsRevision.collectAsState(initial = 0)
-    var refreshKey by remember { mutableStateOf(0) }
+    var refreshKey by remember { mutableIntStateOf(0) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearchResults by remember { mutableStateOf(false) }
@@ -282,7 +289,7 @@ fun PortraitLiveGuideScreen(
 
     /** Overlay video (tutup / LIVE): tampil otomatis hilang; ketuk area video untuk tampil lagi. */
     var videoChromeVisible by remember { mutableStateOf(true) }
-    var videoChromeIdleReset by remember { mutableStateOf(0) }
+    var videoChromeIdleReset by remember { mutableIntStateOf(0) }
 
     var selectedCategory by remember { mutableStateOf(resolveInitialLiveCategory(context)) }
     var playingChannel by remember {
@@ -486,7 +493,7 @@ fun PortraitLiveGuideScreen(
                             )
                         } else {
                             Material3Text(
-                                current.name.take(3).uppercase(Locale.getDefault()),
+                                current.name.take(3).uppercase(locale),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF123067)
@@ -735,6 +742,7 @@ private fun GuideChannelRow(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    val locale = ConfigurationCompat.getLocales(LocalConfiguration.current).get(0) ?: Locale.getDefault()
     val bg = if (isSelected) Color(0x3327AEAE) else Color(0xFF1E2530)
     Row(
         modifier = Modifier
@@ -773,7 +781,7 @@ private fun GuideChannelRow(
                 )
             } else {
                 Material3Text(
-                    channel.name.take(2).uppercase(Locale.getDefault()),
+                    channel.name.take(2).uppercase(locale),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF123067)

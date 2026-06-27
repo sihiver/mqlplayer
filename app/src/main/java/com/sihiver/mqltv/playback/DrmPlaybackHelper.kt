@@ -1,6 +1,7 @@
 package com.sihiver.mqltv.playback
 
 import android.util.Base64
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -24,7 +25,7 @@ import java.util.Locale
  * - URL Widevine (+ opsional `|key=value` header license)
  * - Segmen `|hdr:` + JSON/base64 header untuk manifest & segment (dari `header_iptv` v216)
  */
-@UnstableApi
+@OptIn(UnstableApi::class)
 object DrmPlaybackHelper {
 
     private const val PREFIX_CLEARKEY = "clearkey:"

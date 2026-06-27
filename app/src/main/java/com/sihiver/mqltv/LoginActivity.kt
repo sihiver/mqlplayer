@@ -81,8 +81,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
+@OptIn(UnstableApi::class)
 class LoginActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
