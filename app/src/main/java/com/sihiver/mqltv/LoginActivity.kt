@@ -410,8 +410,8 @@ class LoginActivity : ComponentActivity() {
 
                 val backgroundBrush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF1E070A),
-                        Color(0xFF070405)
+                        Color(0xFF0A1F3C), // Navy biru gelap — sama dengan splash screen
+                        Color(0xFF060F1E)  // Varian lebih gelap
                     )
                 )
 

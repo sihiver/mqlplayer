@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <!-- Gradient from Dark Wine Black to Dark Charcoal Black -->
+    <!-- Gradient navy biru gelap — selaras dengan splash screen #0A1F3C -->
     <gradient
-        android:startColor="#F2161214"
-        android:endColor="#F20F0D0E"
+        android:startColor="#F00A1F3C"
+        android:endColor="#F0060F1E"
         android:angle="270" />
     <stroke
         android:width="1dp"
-        android:color="#1AFFFFFF" />
+        android:color="#1A4A90FF" />
 </shape>

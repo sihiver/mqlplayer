@@ -129,8 +129,8 @@ private const val KEY_FORCE_TV_MODE = "force_tv_mode"
 val LocalIsTvMode = staticCompositionLocalOf { false }
 private val AppGlobalBackgroundBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0xFF1E070A), // Premium dark wine red
-        Color(0xFF070405)  // Premium dark charcoal
+        Color(0xFF0A1F3C), // Navy biru gelap — sama dengan splash screen
+        Color(0xFF060F1E)  // Varian lebih gelap untuk gradien bawah
     )
 )
 
