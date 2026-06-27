@@ -1,142 +1,157 @@
 package com.sihiver.mqltv
 
 import android.content.Intent
-import android.content.res.Configuration
+import android.media.MediaPlayer
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import com.sihiver.mqltv.repository.AuthRepository
-import com.sihiver.mqltv.ui.theme.MQLTVTheme
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class ExpiredActivity : ComponentActivity() {
 
+    private val clockHandler = Handler(Looper.getMainLooper())
+    private var clockView: TextView? = null
+    private var mediaPlayer: MediaPlayer? = null
+
+    private val clockTick = object : Runnable {
+        override fun run() {
+            clockView?.let {
+                val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                it.text = time
+            }
+            clockHandler.postDelayed(this, 1000)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_expired)
 
-        setContent {
-            MQLTVTheme {
-                ExpiredScreen(
-                    username = AuthRepository.getUsername(this@ExpiredActivity),
-                    expiresAt = AuthRepository.getExpiresAtRaw(this@ExpiredActivity),
-                    onBackToLogin = {
-                        AuthRepository.logout(this@ExpiredActivity)
-                        startActivity(Intent(this@ExpiredActivity, LoginActivity::class.java))
-                        finish()
-                    }
-                )
+        // If user is not logged in, go back to login.
+        if (!AuthRepository.isLoggedIn(this)) {
+            val i = Intent(this, LoginActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
+            startActivity(i)
+            finish()
+            return
         }
-    }
-}
 
-@Composable
-private fun ExpiredScreen(
-    username: String,
-    expiresAt: String,
-    onBackToLogin: () -> Unit,
-) {
-    val isTvDevice = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-    val buttonFocusRequester = androidx.compose.runtime.remember { FocusRequester() }
+        clockView = findViewById(R.id.expired_clock)
 
-    LaunchedEffect(isTvDevice) {
-        if (isTvDevice) {
-            buttonFocusRequester.requestFocus()
+        // Aktifkan marquee (harus selected = true agar berjalan)
+        val marquee = findViewById<TextView>(R.id.expired_marquee)
+        marquee?.isSelected = true
+
+        val img = findViewById<ImageView>(R.id.expired_image)
+        val content = findViewById<View>(R.id.expired_content)
+
+        val resId = resources.getIdentifier("subscription_expired", "drawable", packageName)
+        if (resId != 0 && img != null) {
+            img.setImageResource(resId)
+            img.visibility = View.VISIBLE
+            content?.visibility = View.GONE
+        } else {
+            img?.visibility = View.GONE
+            content?.visibility = View.VISIBLE
         }
+
+        val btn = findViewById<Button>(R.id.expired_btn_refresh)
+        btn?.setOnClickListener {
+            finish()
+        }
+
+        // TV-friendly focus
+        btn?.requestFocus()
     }
 
-    val padding = if (isTvDevice) 56.dp else 32.dp
-    val titleSize = if (isTvDevice) 32.sp else 24.sp
-    val bodySize = if (isTvDevice) 18.sp else 14.sp
-    val buttonHeight = if (isTvDevice) 56.dp else 48.dp
-    val cardMaxWidth = if (isTvDevice) 720.dp else 560.dp
+    override fun onResume() {
+        super.onResume()
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = cardMaxWidth),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(if (isTvDevice) 32.dp else 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "Akun sudah expired",
-                        fontSize = titleSize,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Silahkan perpanjang / hubungi admin",
-                        fontSize = bodySize,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-
-                    if (username.isNotBlank()) {
-                        Text(
-                            text = "Username: $username",
-                            fontSize = bodySize,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    if (expiresAt.isNotBlank()) {
-                        Text(
-                            text = "Expires at: $expiresAt",
-                            fontSize = bodySize,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = onBackToLogin,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(buttonHeight)
-                            .focusRequester(buttonFocusRequester)
-                    ) {
-                        Text(text = "Kembali ke Login", fontSize = bodySize)
-                    }
+        // Jika admin sudah perpanjang, refresh status dan tutup layar expired.
+        if (AuthRepository.isLoggedIn(this)) {
+            android.util.Log.d("ExpiredActivity", "onResume: refreshing account status")
+            lifecycleScope.launch {
+                val expired = AuthRepository.probeExpiredFromPlaylistUrl(this@ExpiredActivity) ||
+                        AuthRepository.probeExpiredFromLoginIfNeeded(this@ExpiredActivity)
+                android.util.Log.d("ExpiredActivity", "onResume: refresh done. still expired=$expired")
+                if (!expired) {
+                    android.util.Log.d("ExpiredActivity", "onResume: finishing because subscription is active")
+                    finish()
                 }
             }
         }
+
+        // Mulai jam saat layar aktif kembali
+        clockHandler.removeCallbacks(clockTick)
+        clockHandler.post(clockTick)
+
+        // Mulai backsound
+        startBacksound()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Hentikan jam saat layar tidak terlihat (hemat CPU)
+        clockHandler.removeCallbacks(clockTick)
+        // Pause backsound saat layar tidak aktif
+        stopBacksound()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        releaseBacksound()
+    }
+
+    private fun startBacksound() {
+        if (mediaPlayer != null) {
+            if (mediaPlayer?.isPlaying == false) mediaPlayer?.start()
+            return
+        }
+        val resId = resources.getIdentifier("expired_bg", "raw", packageName)
+        if (resId == 0) return // File tidak ada — lewati saja
+        try {
+            mediaPlayer = MediaPlayer.create(this, resId).apply {
+                isLooping = true
+                setVolume(0.6f, 0.6f) // Volume 60% kiri & kanan
+                start()
+            }
+        } catch (ignored: Exception) {
+            // Jika terjadi error, abaikan saja — layar tetap tampil
+        }
+    }
+
+    private fun stopBacksound() {
+        try {
+            if (mediaPlayer?.isPlaying == true) {
+                mediaPlayer?.pause()
+            }
+        } catch (ignored: Exception) {}
+    }
+
+    private fun releaseBacksound() {
+        try {
+            mediaPlayer?.let {
+                it.stop()
+                it.release()
+                mediaPlayer = null
+            }
+        } catch (ignored: Exception) {}
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // Tombol back di remote TV → kembali ke layar sebelumnya.
+        super.onBackPressed()
     }
 }
