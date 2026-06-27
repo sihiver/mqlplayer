@@ -47,32 +47,22 @@ class TvChannelGridAdapter(
         private val nameView: TextView = itemView.findViewById(R.id.channel_name)
         private val numberView: TextView = itemView.findViewById(R.id.channel_number)
 
-        fun bind(channel: Channel, position: Int) {
-            nameView.text = channel.name
-            numberView.text = "CH ${position + 1}"
-
-            if (channel.logo.isNotBlank()) {
-                fallbackText.visibility = View.GONE
-                logoView.visibility = View.VISIBLE
-                logoView.load(channel.logo) {
-                    crossfade(true)
-                }
-            } else {
-                logoView.visibility = View.GONE
-                fallbackText.visibility = View.VISIBLE
-                fallbackText.text = channel.name.take(5).uppercase()
-            }
-
-            val isFirstRow = position < columns
-
+        init {
+            // Listeners set ONCE in constructor - prevents focus event loops when bind() is called on rebind
             itemView.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    onFocused?.invoke(channel)
+                    val pos = bindingAdapterPosition
+                    if (pos != RecyclerView.NO_ID.toInt() && pos >= 0 && pos < channels.size) {
+                        onFocused?.invoke(channels[pos])
+                    }
                 }
             }
 
             itemView.setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN) {
+                    val position = bindingAdapterPosition
+                    if (position == RecyclerView.NO_ID.toInt() || position < 0) return@setOnKeyListener false
+                    val isFirstRow = position < columns
                     when (keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (isFirstRow) {
@@ -127,7 +117,10 @@ class TvChannelGridAdapter(
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                            onClick(channel)
+                            val pos = bindingAdapterPosition
+                            if (pos >= 0 && pos < channels.size) {
+                                onClick(channels[pos])
+                            }
                             return@setOnKeyListener true
                         }
                     }
@@ -136,7 +129,27 @@ class TvChannelGridAdapter(
             }
 
             itemView.setOnClickListener {
-                onClick(channel)
+                val pos = bindingAdapterPosition
+                if (pos >= 0 && pos < channels.size) {
+                    onClick(channels[pos])
+                }
+            }
+        }
+
+        fun bind(channel: Channel, position: Int) {
+            nameView.text = channel.name
+            numberView.text = "CH ${position + 1}"
+
+            if (channel.logo.isNotBlank()) {
+                fallbackText.visibility = View.GONE
+                logoView.visibility = View.VISIBLE
+                logoView.load(channel.logo) {
+                    crossfade(true)
+                }
+            } else {
+                logoView.visibility = View.GONE
+                fallbackText.visibility = View.VISIBLE
+                fallbackText.text = channel.name.take(5).uppercase()
             }
         }
     }

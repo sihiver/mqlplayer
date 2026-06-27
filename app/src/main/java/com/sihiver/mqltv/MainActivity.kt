@@ -2115,12 +2115,14 @@ private fun LiveStyleCategoryGridScreen(
                         // Attach focus listener to the AndroidView itself to pass focus to its RecyclerView
                         view.setOnFocusChangeListener { _, hasFocus ->
                             if (hasFocus && rvTabs.childCount > 0) {
-                                val selectedIndex = (rvTabs.adapter as com.sihiver.mqltv.ui.live.TvCategoryTabAdapter).let { adapter ->
-                                    val idx = categoryTabs.indexOf(selectedCategory)
-                                    if (idx != -1) idx else 0
+                                val idx = categoryTabs.indexOf(selectedCategory).let { if (it != -1) it else 0 }
+                                // Scroll to selected tab first, then in next frame request focus on it
+                                rvTabs.scrollToPosition(idx)
+                                rvTabs.post {
+                                    val targetView = rvTabs.layoutManager?.findViewByPosition(idx)
+                                        ?: rvTabs.getChildAt(0)
+                                    targetView?.requestFocus()
                                 }
-                                val targetView = rvTabs.layoutManager?.findViewByPosition(selectedIndex) ?: rvTabs.getChildAt(0)
-                                targetView?.requestFocus()
                             }
                         }
                         
