@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/compose_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:id="@+id/sidebar_container"
+        android:layout_width="72dp"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_sidebar_tv"
+        android:orientation="vertical"
+        android:paddingTop="16dp"
+        android:paddingBottom="16dp">
+
+        <!-- Logo/Branding -->
+        <FrameLayout
+            android:id="@+id/sidebar_logo_container"
+            android:layout_width="match_parent"
+            android:layout_height="72dp"
+            android:layout_marginBottom="8dp"
+            android:paddingHorizontal="10dp">
+            
+            <TextView
+                android:id="@+id/tv_logo_collapsed"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="center"
+                android:background="#33E50914"
+                android:gravity="center"
+                android:text="M"
+                android:textColor="#E50914"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+                
+            <LinearLayout
+                android:id="@+id/ll_logo_expanded"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:orientation="vertical"
+                android:gravity="center"
+                android:alpha="0">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="MQLTV"
+                    android:textColor="#E50914"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="PREMIUM IPTV"
+                    android:textColor="#888888"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Menu Items -->
+        <include layout="@layout/item_tv_sidebar" android:id="@+id/nav_live" />
+        <include layout="@layout/item_tv_sidebar" android:id="@+id/nav_movies" />
+        <include layout="@layout/item_tv_sidebar" android:id="@+id/nav_profile" />
+        <include layout="@layout/item_tv_sidebar" android:id="@+id/nav_settings" />
+
+    </LinearLayout>
+</FrameLayout>

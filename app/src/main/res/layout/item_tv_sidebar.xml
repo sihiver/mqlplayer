@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="50dp"
+    android:layout_marginHorizontal="6dp"
+    android:layout_marginBottom="12dp"
+    android:background="@drawable/bg_sidebar_item_selector"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <!-- Active Indicator Pill -->
+    <View
+        android:id="@+id/indicator"
+        android:layout_width="4dp"
+        android:layout_height="20dp"
+        android:layout_marginStart="4dp"
+        android:background="#E50914"
+        android:visibility="invisible" />
+
+    <ImageView
+        android:id="@+id/icon"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_marginStart="14dp"
+        android:src="@drawable/ic_live_tv"
+        android:tint="@color/text_color_sidebar_selector" />
+
+    <!-- Label -->
+    <TextView
+        android:id="@+id/label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:singleLine="true"
+        android:text="Menu"
+        android:textColor="@color/text_color_sidebar_selector"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:alpha="0" />
+
+</LinearLayout>

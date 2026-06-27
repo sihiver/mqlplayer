@@ -73,6 +73,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
@@ -581,266 +582,94 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        val sidebarBrush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xF2161214), // Dark wine black
-                                Color(0xF20F0D0E)  // Dark charcoal black
-                            )
-                        )
-                        Column(
+                        AndroidView(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
                                 .fillMaxHeight()
                                 .width(sidebarWidth)
-                                .zIndex(1f)
-                                .background(sidebarBrush)
-                                .border(
-                                    width = (0.5).dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color(0x26FFFFFF),
-                                            Color(0x05FFFFFF)
+                                .zIndex(1f),
+                            factory = { context: android.content.Context ->
+                                android.view.LayoutInflater.from(context)
+                                    .inflate(R.layout.layout_tv_sidebar, null).apply {
+                                        val views = listOf(
+                                            Triple(R.id.nav_live, 0, R.drawable.ic_live_tv),
+                                            Triple(R.id.nav_movies, 1, R.drawable.ic_movie),
+                                            Triple(R.id.nav_add, -1, R.drawable.ic_add),
+                                            Triple(R.id.nav_profile, 3, R.drawable.ic_profile),
+                                            Triple(R.id.nav_settings, 4, R.drawable.ic_settings)
                                         )
-                                    ),
-                                    shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
-                                )
-                                .padding(vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            // Branded Header
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(72.dp)
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (sidebarWidth > 140.dp) {
-                                    val headerAlpha by animateFloatAsState(
-                                        targetValue = if (sidebarExpanded) 1f else 0f,
-                                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                                        label = "sidebarHeaderAlpha"
-                                    )
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                        modifier = Modifier.alpha(headerAlpha)
-                                    ) {
-                                        Material3Text(
-                                            text = "MQLTV",
-                                            color = Color(0xFFE50914),
-                                            fontSize = 26.sp,
-                                            fontWeight = FontWeight.Black,
-                                            letterSpacing = 2.sp
-                                        )
-                                        Material3Text(
-                                            text = "PREMIUM IPTV",
-                                            color = Color(0xFF888888),
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.5.sp
-                                        )
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .background(Color(0x33E50914), RoundedCornerShape(8.dp))
-                                            .border(1.dp, Color(0xFFE50914), RoundedCornerShape(8.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Material3Text(
-                                            text = "M",
-                                            color = Color(0xFFE50914),
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Black
-                                        )
-                                    }
-                                }
-                            }
 
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            @Composable
-                            fun TvMenuItem(
-                                label: String,
-                                icon: @Composable () -> Unit,
-                                selected: Boolean,
-                                onClick: () -> Unit
-                            ) {
-                                var focused by remember { mutableStateOf(false) }
-                                val indicatorHeight by animateDpAsState(
-                                    targetValue = if (selected) 20.dp else 0.dp,
-                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                                    label = "sidebarIndicatorHeight"
-                                )
-                                val itemScale by animateFloatAsState(
-                                    targetValue = if (focused) 1.04f else 1.0f,
-                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                                    label = "sidebarItemScale"
-                                )
-
-                                val cardPaddingHorizontal = if (sidebarExpanded) 10.dp else 6.dp
-                                val rowPaddingHorizontal = if (sidebarExpanded) 12.dp else 10.dp
-
-                                fun activate() {
-                                    onClick()
-                                }
-                                Material3Card(
-                                    onClick = onClick,
-                                    modifier = Modifier
-                                        .padding(horizontal = cardPaddingHorizontal)
-                                        .fillMaxWidth()
-                                        .height(50.dp)
-                                        .then(
-                                            if (focused) Modifier.scale(itemScale) else Modifier
+                                        val titles = mapOf(
+                                            0 to "Live",
+                                            1 to "MOVIES",
+                                            -1 to "Add",
+                                            3 to "Profile",
+                                            4 to "Settings"
                                         )
-                                        .onKeyEvent { event ->
-                                            if (event.key == Key.DirectionRight) {
-                                                if (selectedTab == 0 && event.type == KeyEventType.KeyDown) {
-                                                    val ok = runCatching {
-                                                        liveGridEntryFocusRequester.requestFocus()
-                                                    }.isSuccess || runCatching {
-                                                        headerSearchFocusRequester.requestFocus()
-                                                    }.isSuccess
-                                                    return@onKeyEvent ok
+
+                                        views.forEach { (viewId, tabIndex, iconRes) ->
+                                            val item = findViewById<android.view.View>(viewId)
+                                            val icon = item.findViewById<android.widget.ImageView>(R.id.icon)
+                                            val label = item.findViewById<android.widget.TextView>(R.id.label)
+                                            
+                                            icon.setImageResource(iconRes)
+                                            label.text = titles[tabIndex]
+                                            
+                                            item.onFocusChangeListener = android.view.View.OnFocusChangeListener { _, hasFocus ->
+                                                if (hasFocus) requestExpand() else requestCollapseLater()
+                                            }
+                                            
+                                            item.setOnClickListener {
+                                                if (tabIndex == -1) {
+                                                    this@MainActivity.startActivity(android.content.Intent(this@MainActivity, AddChannelActivity::class.java))
+                                                } else {
+                                                    selectedTab = tabIndex
                                                 }
-                                                return@onKeyEvent false
                                             }
-                                            if (event.type == KeyEventType.KeyUp &&
-                                                (event.key == Key.DirectionCenter ||
-                                                    event.key == Key.Enter ||
-                                                    event.key == Key.NumPadEnter)
-                                            ) {
-                                                activate()
-                                                true
-                                            } else {
-                                                false
+
+                                            item.setOnKeyListener { _, keyCode, event ->
+                                                if (event.action == android.view.KeyEvent.ACTION_DOWN && keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                                    if (selectedTab == 0) {
+                                                        runCatching { liveGridEntryFocusRequester.requestFocus() }.isSuccess ||
+                                                        runCatching { headerSearchFocusRequester.requestFocus() }.isSuccess
+                                                    } else {
+                                                        false
+                                                    }
+                                                } else {
+                                                    false
+                                                }
                                             }
-                                        }
-                                        .onFocusChanged {
-                                            focused = it.isFocused
-                                            if (it.isFocused) requestExpand() else requestCollapseLater()
-                                        }
-                                        .focusable(),
-                                    colors = Material3CardDefaults.cardColors(
-                                        containerColor = when {
-                                            focused -> Color(0x1FFFFFFF)
-                                            selected -> Color(0x12E50914)
-                                            else -> Color.Transparent
-                                        }
-                                    ),
-                                    border = if (focused) BorderStroke(1.dp, Color(0xFFE50914)) else null,
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = rowPaddingHorizontal),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = if (sidebarExpanded) Arrangement.Start else Arrangement.Center
-                                    ) {
-                                        // Left indicator pill (only drawn when selected to save space)
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(4.dp)
-                                                    .height(indicatorHeight)
-                                                    .background(Color(0xFFE50914), RoundedCornerShape(2.dp))
-                                            )
-                                            Spacer(modifier = Modifier.width(if (sidebarExpanded) 12.dp else 6.dp))
-                                        }
-
-                                        icon()
-
-                                        if (sidebarWidth > 140.dp) {
-                                            val textAlpha by animateFloatAsState(
-                                                targetValue = if (sidebarExpanded) 1f else 0f,
-                                                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                                                label = "sidebarTextAlpha"
-                                            )
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Material3Text(
-                                                text = label,
-                                                color = if (selected || focused) Color.White else Color(0xFFAAAAAA),
-                                                fontSize = 14.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.alpha(textAlpha)
-                                            )
                                         }
                                     }
+                            },
+                            update = { view: android.view.View ->
+                                val logoCollapsed = view.findViewById<android.view.View>(R.id.tv_logo_collapsed)
+                                val logoExpanded = view.findViewById<android.view.View>(R.id.ll_logo_expanded)
+                                logoCollapsed.setAlpha(if (sidebarExpanded) 0f else 1f)
+                                logoExpanded.setAlpha(if (sidebarExpanded) 1f else 0f)
+                                
+                                val views = listOf(
+                                    R.id.nav_live to 0,
+                                    R.id.nav_movies to 1,
+                                    R.id.nav_add to -1,
+                                    R.id.nav_profile to 3,
+                                    R.id.nav_settings to 4
+                                )
+
+                                views.forEach { (viewId, tabIndex) ->
+                                    val item = view.findViewById<android.view.View>(viewId)
+                                    val isSelectedTab = (selectedTab == tabIndex)
+                                    
+                                    item.isSelected = isSelectedTab
+                                    
+                                    val indicator = item.findViewById<android.view.View>(R.id.indicator)
+                                    indicator.visibility = if (isSelectedTab) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                                    
+                                    val label = item.findViewById<android.widget.TextView>(R.id.label)
+                                    label.setAlpha(if (sidebarExpanded) 1f else 0f)
                                 }
                             }
-
-                            TvMenuItem(
-                                label = "Live",
-                                icon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_live_tv),
-                                        contentDescription = "Live",
-                                        tint = if (selectedTab == 0) Color(0xFFE50914) else Color.White
-                                    )
-                                },
-                                selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 }
-                            )
-                            TvMenuItem(
-                                label = "MOVIES",
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Movie,
-                                        contentDescription = "MOVIES",
-                                        tint = if (selectedTab == 1) Color(0xFFE50914) else Color.White
-                                    )
-                                },
-                                selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 }
-                            )
-                            TvMenuItem(
-                                label = "Add",
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Add,
-                                        contentDescription = "Add",
-                                        tint = Color(0xFFE50914)
-                                    )
-                                },
-                                selected = false,
-                                onClick = {
-                                    val intent = Intent(this@MainActivity, AddChannelActivity::class.java)
-                                    startActivity(intent)
-                                }
-                            )
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            TvMenuItem(
-                                label = "Profile",
-                                icon = {
-                                    Icon(
-                                        Icons.Default.AccountCircle,
-                                        contentDescription = "Profile",
-                                        tint = if (selectedTab == 3) Color(0xFFE50914) else Color.White
-                                    )
-                                },
-                                selected = selectedTab == 3,
-                                onClick = { selectedTab = 3 }
-                            )
-                            TvMenuItem(
-                                label = "Settings",
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = "Settings",
-                                        tint = if (selectedTab == 4) Color(0xFFE50914) else Color.White
-                                    )
-                                },
-                                selected = selectedTab == 4,
-                                onClick = { selectedTab = 4 }
-                            )
-                        }
+                        )
                     }
                 } else {
                     // Phone/Tablet: menu tetap di bawah
