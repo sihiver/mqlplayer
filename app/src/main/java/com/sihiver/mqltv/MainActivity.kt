@@ -136,6 +136,31 @@ private val AppGlobalBackgroundBrush = Brush.verticalGradient(
 
 @OptIn(UnstableApi::class)
 class MainActivity : ComponentActivity() {
+
+    private var pickedM3uUri: android.net.Uri? = null
+    private var pickedJsonUri: android.net.Uri? = null
+    var tvM3uFileName: android.widget.TextView? = null
+    var tvJsonFileName: android.widget.TextView? = null
+
+    val m3uPickerLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pickedM3uUri = uri
+            try { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            tvM3uFileName?.text = "Selected: $uri"
+        }
+    }
+
+    val jsonPickerLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pickedJsonUri = uri
+            try { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            tvJsonFileName?.text = "Selected: $uri"
+        }
+    }
+
+    fun getPickedM3u() = pickedM3uUri
+    fun getPickedJson() = pickedJsonUri
+
     private var expiryWatcherJob: Job? = null
     private var playlistAutoRefreshJob: Job? = null
 
@@ -442,6 +467,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             )
+                            -1 -> AddChannelScreenXML(onChannelAdded = { selectedTab = 0 })
                             3 -> ProfileScreen(
                                 onLogout = performLogout,
                             )
@@ -567,6 +593,7 @@ class MainActivity : ComponentActivity() {
                                     headerFavoritesFocusRequester = headerFavoritesFocusRequester,
                                     gridEntryFocusRequester = liveGridEntryFocusRequester,
                                 )
+                                -1 -> AddChannelScreenXML(onChannelAdded = { selectedTab = 0 })
                                 3 -> ProfileScreen(
                                     onLogout = performLogout,
                                 )
@@ -635,11 +662,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                             
                                             item.setOnClickListener {
-                                                if (tabIndex == -1) {
-                                                    this@MainActivity.startActivity(android.content.Intent(this@MainActivity, AddChannelActivity::class.java))
-                                                } else {
-                                                    selectedTab = tabIndex
-                                                }
+                                                selectedTab = tabIndex
                                             }
 
                                             item.setOnKeyListener { _, keyCode, event ->
@@ -739,10 +762,7 @@ class MainActivity : ComponentActivity() {
                                     icon = { Icon(Icons.Default.Add, contentDescription = "Add", tint = Color(0xFFE50914)) },
                                     label = { },
                                     selected = false,
-                                    onClick = {
-                                        val intent = Intent(this@MainActivity, AddChannelActivity::class.java)
-                                        startActivity(intent)
-                                    }
+                                    onClick = { selectedTab = -1 }
                                 )
                                 NavigationBarItem(
                                     icon = { Icon(Icons.Default.AccountCircle, contentDescription = "Profile", tint = if (selectedTab == 3) Color(0xFFE50914) else Color.Gray) },
@@ -2245,4 +2265,204 @@ private fun updateSettingsUi(
     }
     val idleLabel = if (minutes <= 0) "Off" else if (minutes < 60) "$minutes Menit" else "${minutes / 60} Jam"
     setSubtitle(R.id.setting_idle, "Jika tidak ada interaksi: $idleLabel")
+}
+
+@Composable
+fun AddChannelScreenXML(onChannelAdded: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current as MainActivity
+    val scope = rememberCoroutineScope()
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { ctx ->
+            val view = android.view.LayoutInflater.from(ctx).inflate(R.layout.activity_add_channel, null, false)
+            context.setupAddChannelUi(view, scope, onChannelAdded)
+            view
+        }
+    )
+}
+
+fun MainActivity.setupAddChannelUi(
+    view: android.view.View,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onChannelAdded: () -> Unit
+) {
+    val tabManual = view.findViewById<android.widget.TextView>(R.id.tab_manual)
+    val tabM3u = view.findViewById<android.widget.TextView>(R.id.tab_m3u)
+    val tabJson = view.findViewById<android.widget.TextView>(R.id.tab_json)
+
+    val layoutManual = view.findViewById<android.view.View>(R.id.layout_manual)
+    val layoutM3u = view.findViewById<android.view.View>(R.id.layout_m3u)
+    val layoutJson = view.findViewById<android.view.View>(R.id.layout_json)
+
+    fun selectTab(index: Int) {
+        tabManual.isSelected = index == 0
+        tabM3u.isSelected = index == 1
+        tabJson.isSelected = index == 2
+
+        layoutManual.visibility = if (index == 0) android.view.View.VISIBLE else android.view.View.GONE
+        layoutM3u.visibility = if (index == 1) android.view.View.VISIBLE else android.view.View.GONE
+        layoutJson.visibility = if (index == 2) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
+    tabManual.setOnClickListener { selectTab(0) }
+    tabM3u.setOnClickListener { selectTab(1) }
+    tabJson.setOnClickListener { selectTab(2) }
+
+    selectTab(0)
+
+    // Manual Tab
+    val etName = view.findViewById<android.widget.EditText>(R.id.et_manual_name)
+    val etUrl = view.findViewById<android.widget.EditText>(R.id.et_manual_url)
+    val etCategory = view.findViewById<android.widget.EditText>(R.id.et_manual_category)
+    val etLogo = view.findViewById<android.widget.EditText>(R.id.et_manual_logo)
+    val etDrm = view.findViewById<android.widget.EditText>(R.id.et_manual_drm)
+
+    view.findViewById<android.widget.Button>(R.id.btn_manual_cancel).setOnClickListener { onChannelAdded() }
+    view.findViewById<android.widget.Button>(R.id.btn_manual_add).setOnClickListener {
+        val name = etName.text.toString().trim()
+        val url = etUrl.text.toString().trim()
+        if (name.isNotEmpty() && url.isNotEmpty()) {
+            val channel = Channel(
+                id = 0,
+                name = name,
+                url = url,
+                logo = etLogo.text.toString().trim(),
+                category = etCategory.text.toString().trim().ifEmpty { "Custom" },
+                drmLicenseUrl = etDrm.text.toString().trim()
+            )
+            ChannelRepository.addChannel(channel)
+            ChannelRepository.saveChannels(this)
+            onChannelAdded()
+        } else {
+            android.widget.Toast.makeText(this, "Name and URL are required", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // M3U Tab
+    var m3uMethod = "url"
+    val btnM3uUrl = view.findViewById<android.widget.Button>(R.id.btn_m3u_method_url)
+    val btnM3uPaste = view.findViewById<android.widget.Button>(R.id.btn_m3u_method_paste)
+    val btnM3uFile = view.findViewById<android.widget.Button>(R.id.btn_m3u_method_file)
+    val etM3uUrl = view.findViewById<android.widget.EditText>(R.id.et_m3u_url)
+    val etM3uPaste = view.findViewById<android.widget.EditText>(R.id.et_m3u_paste)
+    val llM3uFile = view.findViewById<android.widget.LinearLayout>(R.id.ll_m3u_file)
+    val pbM3u = view.findViewById<android.widget.ProgressBar>(R.id.pb_m3u_loading)
+    tvM3uFileName = view.findViewById<android.widget.TextView>(R.id.tv_m3u_file_name)
+
+    fun selectM3uMethod(method: String) {
+        m3uMethod = method
+        btnM3uUrl.isSelected = method == "url"
+        btnM3uPaste.isSelected = method == "paste"
+        btnM3uFile.isSelected = method == "file"
+        etM3uUrl.visibility = if (method == "url") android.view.View.VISIBLE else android.view.View.GONE
+        etM3uPaste.visibility = if (method == "paste") android.view.View.VISIBLE else android.view.View.GONE
+        llM3uFile.visibility = if (method == "file") android.view.View.VISIBLE else android.view.View.GONE
+    }
+    btnM3uUrl.setOnClickListener { selectM3uMethod("url") }
+    btnM3uPaste.setOnClickListener { selectM3uMethod("paste") }
+    btnM3uFile.setOnClickListener { selectM3uMethod("file") }
+    selectM3uMethod("url")
+
+    view.findViewById<android.widget.Button>(R.id.btn_m3u_pick_file).setOnClickListener {
+        m3uPickerLauncher.launch(arrayOf("application/x-mpegURL", "application/vnd.apple.mpegurl", "audio/x-mpegurl", "text/plain", "*/*"))
+    }
+    view.findViewById<android.widget.Button>(R.id.btn_m3u_cancel).setOnClickListener { onChannelAdded() }
+    view.findViewById<android.widget.Button>(R.id.btn_m3u_add).setOnClickListener {
+        scope.launch {
+            pbM3u.visibility = android.view.View.VISIBLE
+            try {
+                when (m3uMethod) {
+                    "url" -> {
+                        val url = etM3uUrl.text.toString().trim()
+                        if (url.isNotEmpty()) {
+                            ChannelRepository.addPlaylistUrl(this@setupAddChannelUi, url)
+                            ChannelRepository.importFromM3UUrl(url)
+                        }
+                    }
+                    "paste" -> {
+                        val content = etM3uPaste.text.toString()
+                        if (content.isNotEmpty()) ChannelRepository.importFromM3U(content)
+                    }
+                    "file" -> {
+                        getPickedM3u()?.let { uri ->
+                            val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                            }
+                            ChannelRepository.importFromM3U(content, source = uri.toString())
+                        }
+                    }
+                }
+                ChannelRepository.saveChannels(this@setupAddChannelUi)
+                onChannelAdded()
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(this@setupAddChannelUi, "Error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+            } finally {
+                pbM3u.visibility = android.view.View.GONE
+            }
+        }
+    }
+
+    // JSON Tab
+    var jsonMethod = "url"
+    val btnJsonUrl = view.findViewById<android.widget.Button>(R.id.btn_json_method_url)
+    val btnJsonPaste = view.findViewById<android.widget.Button>(R.id.btn_json_method_paste)
+    val btnJsonFile = view.findViewById<android.widget.Button>(R.id.btn_json_method_file)
+    val etJsonUrl = view.findViewById<android.widget.EditText>(R.id.et_json_url)
+    val etJsonPaste = view.findViewById<android.widget.EditText>(R.id.et_json_paste)
+    val llJsonFile = view.findViewById<android.widget.LinearLayout>(R.id.ll_json_file)
+    val pbJson = view.findViewById<android.widget.ProgressBar>(R.id.pb_json_loading)
+    tvJsonFileName = view.findViewById<android.widget.TextView>(R.id.tv_json_file_name)
+
+    fun selectJsonMethod(method: String) {
+        jsonMethod = method
+        btnJsonUrl.isSelected = method == "url"
+        btnJsonPaste.isSelected = method == "paste"
+        btnJsonFile.isSelected = method == "file"
+        etJsonUrl.visibility = if (method == "url") android.view.View.VISIBLE else android.view.View.GONE
+        etJsonPaste.visibility = if (method == "paste") android.view.View.VISIBLE else android.view.View.GONE
+        llJsonFile.visibility = if (method == "file") android.view.View.VISIBLE else android.view.View.GONE
+    }
+    btnJsonUrl.setOnClickListener { selectJsonMethod("url") }
+    btnJsonPaste.setOnClickListener { selectJsonMethod("paste") }
+    btnJsonFile.setOnClickListener { selectJsonMethod("file") }
+    selectJsonMethod("url")
+
+    view.findViewById<android.widget.Button>(R.id.btn_json_pick_file).setOnClickListener {
+        jsonPickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+    }
+    view.findViewById<android.widget.Button>(R.id.btn_json_cancel).setOnClickListener { onChannelAdded() }
+    view.findViewById<android.widget.Button>(R.id.btn_json_add).setOnClickListener {
+        scope.launch {
+            pbJson.visibility = android.view.View.VISIBLE
+            try {
+                when (jsonMethod) {
+                    "url" -> {
+                        val url = etJsonUrl.text.toString().trim()
+                        if (url.isNotEmpty()) {
+                            ChannelRepository.addPlaylistUrl(this@setupAddChannelUi, url)
+                            ChannelRepository.importFromV216JsonUrl(url)
+                        }
+                    }
+                    "paste" -> {
+                        val content = etJsonPaste.text.toString()
+                        if (content.isNotEmpty()) ChannelRepository.importFromV216Json(content)
+                    }
+                    "file" -> {
+                        getPickedJson()?.let { uri ->
+                            val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                            }
+                            ChannelRepository.importFromV216Json(content, source = uri.toString())
+                        }
+                    }
+                }
+                ChannelRepository.saveChannels(this@setupAddChannelUi)
+                onChannelAdded()
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(this@setupAddChannelUi, "Error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+            } finally {
+                pbJson.visibility = android.view.View.GONE
+            }
+        }
+    }
 }

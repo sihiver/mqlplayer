@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="16dp"
+        android:paddingBottom="16dp"
+        android:descendantFocusability="afterDescendants">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Import M3U Playlist"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="16dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="16dp">
+
+            <Button
+                android:id="@+id/btn_m3u_method_url"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="From URL"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_selector"
+                android:layout_marginEnd="4dp"
+                android:focusable="true" />
+
+            <Button
+                android:id="@+id/btn_m3u_method_paste"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Paste Content"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_selector"
+                android:layout_marginHorizontal="4dp"
+                android:focusable="true" />
+
+            <Button
+                android:id="@+id/btn_m3u_method_file"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="From File"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_selector"
+                android:layout_marginStart="4dp"
+                android:focusable="true" />
+
+        </LinearLayout>
+
+        <!-- Method Views -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp">
+
+            <EditText
+                android:id="@+id/et_m3u_url"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:hint="M3U URL"
+                android:textColorHint="#888888"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_edit_text_selector"
+                android:paddingHorizontal="16dp"
+                android:inputType="textUri"
+                android:focusable="true"
+                android:visibility="visible"
+                android:nextFocusDown="@+id/btn_m3u_add" />
+
+            <EditText
+                android:id="@+id/et_m3u_paste"
+                android:layout_width="match_parent"
+                android:layout_height="200dp"
+                android:hint="Paste M3U Content here"
+                android:textColorHint="#888888"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_edit_text_selector"
+                android:padding="16dp"
+                android:gravity="top|start"
+                android:inputType="textMultiLine"
+                android:focusable="true"
+                android:visibility="gone"
+                android:nextFocusDown="@+id/btn_m3u_add" />
+
+            <LinearLayout
+                android:id="@+id/ll_m3u_file"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/btn_m3u_pick_file"
+                    android:layout_width="wrap_content"
+                    android:layout_height="56dp"
+                    android:text="Choose .m3u/.m3u8 file"
+                    android:textColor="#FFFFFF"
+                    android:background="@drawable/bg_button_selector"
+                    android:paddingHorizontal="24dp"
+                    android:focusable="true"
+                    android:nextFocusDown="@+id/btn_m3u_add" />
+
+                <TextView
+                    android:id="@+id/tv_m3u_file_name"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="No file selected"
+                    android:textColor="#888888"
+                    android:textSize="14sp"
+                    android:layout_marginTop="8dp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <ProgressBar
+            android:id="@+id/pb_m3u_loading"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:visibility="gone" />
+
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="16dp">
+
+            <Button
+                android:id="@+id/btn_m3u_cancel"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:text="Cancel"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_selector"
+                android:layout_marginEnd="8dp"
+                android:focusable="true"
+                android:nextFocusDown="@+id/btn_m3u_cancel" />
+
+            <Button
+                android:id="@+id/btn_m3u_add"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:text="Import"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_selector"
+                android:layout_marginStart="8dp"
+                android:focusable="true"
+                android:nextFocusDown="@+id/btn_m3u_add" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

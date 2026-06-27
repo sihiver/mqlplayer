@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent"
+    android:orientation="horizontal"
+    android:padding="32dp">
+
+    <!-- Left Pane: Menu List -->
+    <LinearLayout
+        android:layout_width="250dp"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingEnd="24dp"
+        android:layout_marginEnd="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Add Playlist"
+            android:textColor="#FFFFFF"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="32dp" />
+
+        <TextView
+            android:id="@+id/tab_manual"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Manual Entry"
+            android:textColor="#FFFFFF"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp"
+            android:background="@drawable/bg_tab_add_selector"
+            android:textSize="18sp"
+            android:layout_marginBottom="12dp"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:nextFocusLeft="@+id/nav_add"
+            android:nextFocusUp="@+id/tab_manual" />
+
+        <TextView
+            android:id="@+id/tab_m3u"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Import M3U"
+            android:textColor="#FFFFFF"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp"
+            android:background="@drawable/bg_tab_add_selector"
+            android:textSize="18sp"
+            android:layout_marginBottom="12dp"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:nextFocusLeft="@+id/nav_add" />
+
+        <TextView
+            android:id="@+id/tab_json"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Import JSON"
+            android:textColor="#FFFFFF"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="12dp"
+            android:background="@drawable/bg_tab_add_selector"
+            android:textSize="18sp"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:nextFocusLeft="@+id/nav_add"
+            android:nextFocusDown="@+id/tab_json" />
+            
+    </LinearLayout>
+
+    <!-- Right Pane: Forms -->
+    <FrameLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="@drawable/bg_form_container"
+        android:padding="24dp">
+
+        <include
+            android:id="@+id/layout_manual"
+            layout="@layout/layout_add_manual"
+            android:visibility="visible" />
+
+        <include
+            android:id="@+id/layout_m3u"
+            layout="@layout/layout_add_m3u"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/layout_json"
+            layout="@layout/layout_add_json"
+            android:visibility="gone" />
+
+    </FrameLayout>
+</LinearLayout>

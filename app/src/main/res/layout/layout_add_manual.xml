@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="16dp"
+        android:paddingBottom="16dp"
+        android:descendantFocusability="afterDescendants">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Add Channel Manually"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:layout_marginBottom="16dp" />
+
+        <EditText
+            android:id="@+id/et_manual_name"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:hint="Channel Name"
+            android:textColorHint="#888888"
+            android:textColor="#FFFFFF"
+            android:background="@drawable/bg_edit_text_selector"
+            android:paddingHorizontal="16dp"
+            android:layout_marginBottom="16dp"
+            android:inputType="text"
+            android:focusable="true" />
+
+        <EditText
+            android:id="@+id/et_manual_url"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:hint="Stream URL (HLS/m3u8)"
+            android:textColorHint="#888888"
+            android:textColor="#FFFFFF"
+            android:background="@drawable/bg_edit_text_selector"
+            android:paddingHorizontal="16dp"
+            android:layout_marginBottom="16dp"
+            android:inputType="textUri"
+            android:focusable="true" />
+
+        <EditText
+            android:id="@+id/et_manual_category"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:hint="Category"
+            android:textColorHint="#888888"
+            android:textColor="#FFFFFF"
+            android:background="@drawable/bg_edit_text_selector"
+            android:paddingHorizontal="16dp"
+            android:layout_marginBottom="16dp"
+            android:inputType="text"
+            android:text="Custom"
+            android:focusable="true" />
+
+        <EditText
+            android:id="@+id/et_manual_logo"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:hint="Logo URL (Optional)"
+            android:textColorHint="#888888"
+            android:textColor="#FFFFFF"
+            android:background="@drawable/bg_edit_text_selector"
+            android:paddingHorizontal="16dp"
+            android:layout_marginBottom="16dp"
+            android:inputType="textUri"
+            android:focusable="true" />
+
+        <EditText
+            android:id="@+id/et_manual_drm"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:hint="DRM License URL (Widevine, optional)"
+            android:textColorHint="#888888"
+            android:textColor="#FFFFFF"
+            android:background="@drawable/bg_edit_text_selector"
+            android:paddingHorizontal="16dp"
+            android:layout_marginBottom="16dp"
+            android:inputType="textUri"
+            android:focusable="true"
+            android:nextFocusDown="@+id/btn_manual_add" />
+
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="16dp">
+
+            <Button
+                android:id="@+id/btn_manual_cancel"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:text="Cancel"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_selector"
+                android:layout_marginEnd="8dp"
+                android:focusable="true"
+                android:nextFocusDown="@+id/btn_manual_cancel" />
+
+            <Button
+                android:id="@+id/btn_manual_add"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:text="Add Channel"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_button_selector"
+                android:layout_marginStart="8dp"
+                android:focusable="true"
+                android:nextFocusDown="@+id/btn_manual_add" />
+
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
