@@ -471,23 +471,11 @@ class MainActivity : ComponentActivity() {
                                 onChannelClick = { channel ->
                                     try {
                                         ChannelRepository.addToRecentlyWatched(this@MainActivity, channel.id)
-                                        if (!isTvDevice) {
-                                            startActivity(
-                                                PortraitLiveGuideActivity.createIntent(this@MainActivity, channel.id)
-                                            )
-                                        } else {
-                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
-                                            val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
-                                            val intent = when (playerType) {
-                                                "VLC" -> Intent(this@MainActivity, PlayerActivityVLC::class.java)
-                                                "Native" -> Intent(this@MainActivity, PlayerActivityNative::class.java)
-                                                else -> Intent(this@MainActivity, PlayerActivityExo::class.java)
-                                            }
-                                            intent.putExtra("CHANNEL_ID", channel.id)
-                                            startActivity(intent)
-                                        }
+                                        val intent = Intent(this@MainActivity, PlayerActivityRadio::class.java)
+                                        intent.putExtra("CHANNEL_ID", channel.id)
+                                        startActivity(intent)
                                     } catch (e: Exception) {
-                                        Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                        Log.e("MainActivity", "Error starting PlayerActivityRadio", e)
                                     }
                                 }
                             )
@@ -621,19 +609,11 @@ class MainActivity : ComponentActivity() {
                                     onChannelClick = { channel ->
                                         try {
                                             ChannelRepository.addToRecentlyWatched(this@MainActivity, channel.id)
-
-                                            val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
-                                            val playerType = prefs.getString("player_type", "ExoPlayer") ?: "ExoPlayer"
-
-                                            val intent = when (playerType) {
-                                                "VLC" -> Intent(this@MainActivity, PlayerActivityVLC::class.java)
-                                                "Native" -> Intent(this@MainActivity, PlayerActivityNative::class.java)
-                                                else -> Intent(this@MainActivity, PlayerActivityExo::class.java)
-                                            }
+                                            val intent = Intent(this@MainActivity, PlayerActivityRadio::class.java)
                                             intent.putExtra("CHANNEL_ID", channel.id)
                                             startActivity(intent)
                                         } catch (e: Exception) {
-                                            Log.e("MainActivity", "Error starting PlayerActivity", e)
+                                            Log.e("MainActivity", "Error starting PlayerActivityRadio", e)
                                         }
                                     },
                                     headerSearchFocusRequester = headerSearchFocusRequester,
