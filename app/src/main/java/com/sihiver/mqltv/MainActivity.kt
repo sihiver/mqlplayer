@@ -1800,6 +1800,9 @@ private fun LiveStyleCategoryGridScreen(
             gridFirstItemFocusRequester
         }
 
+    // FocusRequester untuk parent AndroidView Tabs (khusus TV)
+    val tvTabsFocusRequester = remember { FocusRequester() }
+    
     // FocusRequester per kategori dijaga stabil (tidak di-reset tiap refresh daftar tab).
     val tabFocusRequesters = remember(categoryTabs) {
         categoryTabs.associateWith { FocusRequester() }
@@ -1807,17 +1810,21 @@ private fun LiveStyleCategoryGridScreen(
     // Baca selectedCategory saat dipanggil — fokus+scroll ke tab yang sedang aktif (filter).
     // Dipakai dari baris pertama grid (UP) dan dari header (DOWN); hindari traversal spasial yang salah.
     val focusSelectedCategoryTabAndScroll: () -> Unit = {
-        val fr = tabFocusRequesters[selectedCategory]
-            ?: categoryTabs.firstOrNull()?.let { tabFocusRequesters[it] }
-        if (fr != null) {
-            runCatching { fr.requestFocus() }
-        }
-        scope.launch {
-            delay(48.milliseconds)
-            val idx = categoryTabs.indexOf(selectedCategory).coerceAtLeast(0)
-            val stridePx = with(density) { 132.dp.roundToPx() }
-            val target = (idx * stridePx).coerceIn(0, tabRowScrollState.maxValue)
-            tabRowScrollState.animateScrollTo(target)
+        if (isTv) {
+            runCatching { tvTabsFocusRequester.requestFocus() }
+        } else {
+            val fr = tabFocusRequesters[selectedCategory]
+                ?: categoryTabs.firstOrNull()?.let { tabFocusRequesters[it] }
+            if (fr != null) {
+                runCatching { fr.requestFocus() }
+            }
+            scope.launch {
+                delay(48.milliseconds)
+                val idx = categoryTabs.indexOf(selectedCategory).coerceAtLeast(0)
+                val stridePx = with(density) { 132.dp.roundToPx() }
+                val target = (idx * stridePx).coerceIn(0, tabRowScrollState.maxValue)
+                tabRowScrollState.animateScrollTo(target)
+            }
         }
     }
 
@@ -1920,92 +1927,25 @@ private fun LiveStyleCategoryGridScreen(
             .background(AppGlobalBackgroundBrush)
             .statusBarsPadding()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Material3Text(
-                text = "MQL TV",
-                fontSize = if (isTv) 32.sp else 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (isTv) 44.dp else 36.dp)
-                        .clip(CircleShape)
-                        .background(if (isSearchFocused) Color(0x33FFFFFF) else Color.Transparent)
-                        .focusRequester(searchActionFocusRequester)
-                        .onFocusChanged { isSearchFocused = it.isFocused }
-                        .onTvHeaderNavigateDownToActiveTab(isTv, tvNavigateDownFromHeader)
-                        .focusable()
-                        .focusProperties {
-                            right = refreshActionFocusRequester
-                        }
-                        .onKeyEvent { event ->
-                            if (!isTv || event.type != KeyEventType.KeyUp) return@onKeyEvent false
-                            when (event.key) {
-                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
-                                    showSearchDialog = true
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                        .clickable { showSearchDialog = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(if (isTv) 44.dp else 36.dp)
-                        .clip(CircleShape)
-                        .background(if (isRefreshFocused) Color(0x33FFFFFF) else Color.Transparent)
-                        .focusRequester(refreshActionFocusRequester)
-                        .onFocusChanged { isRefreshFocused = it.isFocused }
-                        .onTvHeaderNavigateDownToActiveTab(isTv, tvNavigateDownFromHeader)
-                        .focusable()
-                        .focusProperties {
-                            left = searchActionFocusRequester
-                        }
-                        .onKeyEvent { event ->
-                            if (!isTv || event.type != KeyEventType.KeyUp) return@onKeyEvent false
-                            when (event.key) {
-                                Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
-                                    if (isRefreshing) return@onKeyEvent true
-                                    isRefreshing = true
-                                    scope.launch {
-                                        try {
-                                            ChannelRepository.syncAllPlaylistsFromServer(
-                                                context,
-                                                forceFullFetch = true,
-                                            )
-                                            onPlaylistRefreshFinished()
-                                        } finally {
-                                            isRefreshing = false
-                                        }
-                                    }
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                        .clickable {
-                            if (isRefreshing) return@clickable
+        if (isTv) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(searchActionFocusRequester)
+                    .focusProperties {
+                        down = tabFocusRequesters.getValue(selectedCategory)
+                    },
+                factory = { ctx ->
+                    val view = android.view.LayoutInflater.from(ctx)
+                        .inflate(R.layout.layout_tv_header, null, false)
+                    
+                    val btnSearch = view.findViewById<android.widget.ImageButton>(R.id.btn_search)
+                    val btnRefresh = view.findViewById<android.widget.ImageButton>(R.id.btn_refresh)
+                    
+                    btnSearch.setOnClickListener { showSearchDialog = true }
+                    
+                    btnRefresh.setOnClickListener {
+                        if (!isRefreshing) {
                             isRefreshing = true
                             scope.launch {
                                 try {
@@ -2018,25 +1958,108 @@ private fun LiveStyleCategoryGridScreen(
                                     isRefreshing = false
                                 }
                             }
-                        },
-                    contentAlignment = Alignment.Center
+                        }
+                    }
+                    
+                    val onKeyDownListener = android.view.View.OnKeyListener { _, keyCode, event ->
+                        if (event.action == android.view.KeyEvent.ACTION_DOWN && keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                            tvNavigateDownFromHeader()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    
+                    btnSearch.setOnKeyListener(onKeyDownListener)
+                    btnRefresh.setOnKeyListener(onKeyDownListener)
+                    
+                    view
+                }
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Material3Text(
+                    text = "MQL TV",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (isSearchFocused) Color(0x33FFFFFF) else Color.Transparent)
+                            .focusRequester(searchActionFocusRequester)
+                            .onFocusChanged { isSearchFocused = it.isFocused }
+                            .focusable()
+                            .focusProperties {
+                                right = refreshActionFocusRequester
+                            }
+                            .clickable { showSearchDialog = true },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Refresh",
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
                             tint = Color.White,
                             modifier = Modifier.size(22.dp)
                         )
                     }
+    
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (isRefreshFocused) Color(0x33FFFFFF) else Color.Transparent)
+                            .focusRequester(refreshActionFocusRequester)
+                            .onFocusChanged { isRefreshFocused = it.isFocused }
+                            .focusable()
+                            .focusProperties {
+                                left = searchActionFocusRequester
+                            }
+                            .clickable {
+                                if (isRefreshing) return@clickable
+                                isRefreshing = true
+                                scope.launch {
+                                    try {
+                                        ChannelRepository.syncAllPlaylistsFromServer(
+                                            context,
+                                            forceFullFetch = true,
+                                        )
+                                        onPlaylistRefreshFinished()
+                                    } finally {
+                                        isRefreshing = false
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                 }
-
             }
         }
 
@@ -2053,31 +2076,67 @@ private fun LiveStyleCategoryGridScreen(
                 )
             }
             isTv -> {
-                Row(
+                androidx.compose.ui.viewinterop.AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(tabRowScrollState)
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    categoryTabs.forEach { category ->
-                        val tabFr = tabFocusRequesters.getValue(category)
-                        LiveCategoryChip(
-                            text = formatLiveCategoryTabLabel(category),
-                            selected = selectedCategory == category,
-                            onClick = { selectedCategory = category },
-                            onFocusSelect = { selectedCategory = category },
-                            focusRequester = tabFr,
-                            focusUp = searchActionFocusRequester,
-                            focusDown = if (filteredChannels.isNotEmpty()) {
-                                tabToGridFocusRequester
-                            } else {
-                                null
+                        .wrapContentHeight()
+                        .focusRequester(tvTabsFocusRequester)
+                        .focusProperties {
+                            up = searchActionFocusRequester
+                            down = if (filteredChannels.isNotEmpty()) tabToGridFocusRequester else FocusRequester.Default
+                        },
+                    factory = { ctx ->
+                        val view = android.view.LayoutInflater.from(ctx)
+                            .inflate(R.layout.layout_tv_category_tabs, null, false)
+                        val rvTabs = view.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_category_tabs)
+                        rvTabs.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(ctx, androidx.recyclerview.widget.RecyclerView.HORIZONTAL, false)
+                        
+                        val adapter = com.sihiver.mqltv.ui.live.TvCategoryTabAdapter(
+                            categories = categoryTabs,
+                            selectedCategory = selectedCategory,
+                            onCategoryFocused = { newCategory ->
+                                selectedCategory = newCategory
                             },
-                            isTv = true,
+                            onCategoryClicked = { newCategory ->
+                                selectedCategory = newCategory
+                            },
+                            onNavigateUp = {
+                                searchActionFocusRequester.requestFocus()
+                            },
+                            onNavigateDown = {
+                                if (filteredChannels.isNotEmpty()) {
+                                    tabToGridFocusRequester.requestFocus()
+                                }
+                            }
                         )
+                        rvTabs.adapter = adapter
+                        
+                        // Attach focus listener to the AndroidView itself to pass focus to its RecyclerView
+                        view.setOnFocusChangeListener { _, hasFocus ->
+                            if (hasFocus && rvTabs.childCount > 0) {
+                                val selectedIndex = (rvTabs.adapter as com.sihiver.mqltv.ui.live.TvCategoryTabAdapter).let { adapter ->
+                                    val idx = categoryTabs.indexOf(selectedCategory)
+                                    if (idx != -1) idx else 0
+                                }
+                                val targetView = rvTabs.layoutManager?.findViewByPosition(selectedIndex) ?: rvTabs.getChildAt(0)
+                                targetView?.requestFocus()
+                            }
+                        }
+                        
+                        view
+                    },
+                    update = { view ->
+                        val rvTabs = view.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_category_tabs)
+                        val adapter = rvTabs.adapter as? com.sihiver.mqltv.ui.live.TvCategoryTabAdapter
+                        adapter?.updateData(categoryTabs, selectedCategory)
+                        
+                        // Auto scroll to selected position
+                        val idx = categoryTabs.indexOf(selectedCategory)
+                        if (idx != -1) {
+                            rvTabs.smoothScrollToPosition(idx)
+                        }
                     }
-                }
+                )
             }
             else -> {
                 LazyRow(
@@ -2295,7 +2354,7 @@ private fun Modifier.onTvHeaderNavigateDownToActiveTab(
     }
 }
 
-private fun formatLiveCategoryTabLabel(rawCategory: String): String {
+fun formatLiveCategoryTabLabel(rawCategory: String): String {
     if (rawCategory == "ALL_CHANNELS") return "All Channels"
 
     val normalized = rawCategory
