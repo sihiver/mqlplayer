@@ -641,6 +641,13 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
+
+                                        // Paksa fokus D-Pad melewati spacer weight antara nav_add dan nav_profile
+                                        // android:nextFocusDown di <include> tidak reliabel — harus di-set programatik.
+                                        val navAdd = findViewById<android.view.View>(R.id.nav_add)
+                                        val navProfile = findViewById<android.view.View>(R.id.nav_profile)
+                                        navAdd.nextFocusDownId = R.id.nav_profile
+                                        navProfile.nextFocusUpId = R.id.nav_add
                                     }
                             },
                             update = { view: android.view.View ->
