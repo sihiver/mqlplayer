@@ -332,6 +332,24 @@ class PlayerActivityVLC : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val newId = intent.getIntExtra("CHANNEL_ID", -1)
+        if (newId > 0 && newId != channelId) {
+            Log.d("PlayerActivityVLC", "onNewIntent received new channel ID: $newId")
+            ChannelRepository.loadChannels(this)
+            val channel = ChannelRepository.getChannelById(newId)
+            if (channel != null) {
+                playChannel(channel)
+            } else {
+                channelId = newId
+                releasePlayer()
+                initializePlayer()
+            }
+        }
+    }
+
     private fun applyPlaybackOrientation() {
         requestedOrientation = resolvePlayerRequestedOrientation(this)
     }
@@ -895,16 +913,21 @@ class PlayerActivityVLC : ComponentActivity() {
         if (event.action != KeyEvent.ACTION_DOWN) return false
 
         val orderedChannels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
-        val currentIndex = orderedChannels.indexOfFirst { it.id == channelId }
+        var currentIndex = orderedChannels.indexOfFirst { it.id == channelId }
+        var activeChannels = orderedChannels
+        if (currentIndex == -1) {
+            activeChannels = ChannelRepository.sortLiveChannelsLocalSportsFirst(ChannelRepository.getAllChannels())
+            currentIndex = activeChannels.indexOfFirst { it.id == channelId }
+        }
 
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                if (currentIndex > 0) playChannel(orderedChannels[currentIndex - 1])
+                if (currentIndex > 0) playChannel(activeChannels[currentIndex - 1])
                 return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                if (currentIndex >= 0 && currentIndex < orderedChannels.size - 1) {
-                    playChannel(orderedChannels[currentIndex + 1])
+                if (currentIndex >= 0 && currentIndex < activeChannels.size - 1) {
+                    playChannel(activeChannels[currentIndex + 1])
                 }
                 return true
             }

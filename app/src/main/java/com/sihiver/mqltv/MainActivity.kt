@@ -163,6 +163,8 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e // Allow coroutine to cancel gracefully without logging error
                 } catch (e: Exception) {
                     Log.e("MainActivity", "Auto-refresh failed", e)
                 }

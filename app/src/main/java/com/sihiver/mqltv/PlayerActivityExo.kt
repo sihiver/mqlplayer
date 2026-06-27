@@ -466,6 +466,24 @@ class PlayerActivityExo : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val newId = resolveChannelIdFromIntent(intent)
+        if (newId > 0 && newId != channelId) {
+            Log.d("PlayerActivityExo", "onNewIntent received new channel ID: $newId")
+            ChannelRepository.loadChannels(this)
+            val channel = ChannelRepository.getChannelById(newId)
+            if (channel != null) {
+                switchChannel(channel)
+            } else {
+                channelId = newId
+                releasePlayer()
+                initializePlayer()
+            }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         initializePlayer()
@@ -685,11 +703,34 @@ class PlayerActivityExo : ComponentActivity() {
                             val ch = ChannelRepository.getChannelById(channelId)
                             val channelName = ch?.name ?: "Unknown"
                             
-                            // Log full error stack for DRM debugging
                             var currentError: Throwable? = error
                             while (currentError != null) {
                                 Log.e("PlayerActivityExo", "  -> ${currentError.javaClass.simpleName}: ${currentError.message}")
                                 currentError = currentError.cause
+                            }
+
+                            // Fallback otomatis dari HW ke SW jika terjadi error dekoder / audio sink
+                            if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED) {
+                                
+                                val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
+                                val accelerationSetting = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
+                                if (accelerationSetting.contains("HW")) {
+                                    Log.w("PlayerActivityExo", "Codec/AudioTrack error detected ($accelerationSetting), switching to SW Software decoder fallback.")
+                                    prefs.edit().putString("acceleration", "SW (Software)").apply()
+                                    runOnUiThread {
+                                        android.widget.Toast.makeText(
+                                            this@PlayerActivityExo,
+                                            "Dekode audio/video gagal. Beralih ke mode Software...",
+                                            android.widget.Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                    // Re-initialize player
+                                    releasePlayer()
+                                    initializePlayer()
+                                    return
+                                }
                             }
                             
                             // Check for DRM errors
@@ -874,16 +915,21 @@ class PlayerActivityExo : ComponentActivity() {
         val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
         if (channels.isEmpty()) return
         
-        val currentIndex = channels.indexOfFirst { it.id == channelId }
+        var currentIndex = channels.indexOfFirst { it.id == channelId }
+        var activeChannels = channels
+        if (currentIndex == -1) {
+            activeChannels = ChannelRepository.sortLiveChannelsLocalSportsFirst(ChannelRepository.getAllChannels())
+            currentIndex = activeChannels.indexOfFirst { it.id == channelId }
+        }
         if (currentIndex == -1) return
         
         val newIndex = if (previous) {
-            if (currentIndex > 0) currentIndex - 1 else channels.size - 1
+            if (currentIndex > 0) currentIndex - 1 else activeChannels.size - 1
         } else {
-            if (currentIndex < channels.size - 1) currentIndex + 1 else 0
+            if (currentIndex < activeChannels.size - 1) currentIndex + 1 else 0
         }
         
-        switchChannel(channels[newIndex])
+        switchChannel(activeChannels[newIndex])
     }
     
     private fun switchChannel(channel: Channel) {

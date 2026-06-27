@@ -336,12 +336,10 @@ fun PortraitLiveGuideScreen(
         videoChromeIdleReset++
     }
 
-    LaunchedEffect(filteredChannels, initialChannelId) {
+    LaunchedEffect(initialChannelId) {
         val byIntent = ChannelRepository.getChannelById(initialChannelId)
-        if (byIntent != null && filteredChannels.any { it.id == byIntent.id }) {
+        if (byIntent != null) {
             playingChannel = byIntent
-        } else if (playingChannel != null && filteredChannels.none { it.id == playingChannel!!.id }) {
-            playingChannel = filteredChannels.firstOrNull()
         } else if (playingChannel == null && filteredChannels.isNotEmpty()) {
             playingChannel = filteredChannels.first()
         }

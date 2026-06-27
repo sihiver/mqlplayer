@@ -127,15 +127,29 @@ object ChannelRepository {
         val result = mutableListOf<Channel>()
         val seenUrls = mutableSetOf<String>()
 
+        // Create thread-safe snapshots to prevent ConcurrentModificationException 
+        // when background sync overlaps with playlist auto-refresh.
+        val customSnapshot = try {
+            customChannels.toList()
+        } catch (e: java.util.ConcurrentModificationException) {
+            try { customChannels.toTypedArray().toList() } catch (ignored: Exception) { emptyList() }
+        }
+
         // Add custom/user channels first (they take precedence)
-        for (ch in customChannels) {
+        for (ch in customSnapshot) {
             if (ch.url.isEmpty() || seenUrls.add(ch.url)) {
                 result.add(ch)
             }
         }
 
+        val sampleSnapshot = try {
+            getSampleChannels().toList()
+        } catch (e: java.util.ConcurrentModificationException) {
+            try { getSampleChannels().toTypedArray().toList() } catch (ignored: Exception) { emptyList() }
+        }
+
         // Then add sample channels only if URL not already present
-        for (ch in getSampleChannels()) {
+        for (ch in sampleSnapshot) {
             if (ch.url.isEmpty() || seenUrls.add(ch.url)) {
                 result.add(ch)
             }

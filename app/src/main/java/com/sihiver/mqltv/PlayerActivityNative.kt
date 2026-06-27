@@ -198,6 +198,12 @@ class PlayerActivityNative : ComponentActivity() {
     }
 }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
+    }
+
     override fun onStop() {
         super.onStop()
         // Send offline presence when activity stops
