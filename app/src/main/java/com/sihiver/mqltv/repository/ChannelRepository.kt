@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.model.Channel
+import com.sihiver.mqltv.playback.DrmPlaybackHelper
+import com.sihiver.mqltv.tv.TvHomeRecommendations
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -80,10 +82,7 @@ object ChannelRepository {
         if (!isSamePlaylistHost(context, cs)) return false
         if (cs.contains("/public/users/") && cs.contains("playlist.m3u")) return true
         val accountUsesNumericM3u = res.contains("/public/m3u/") || nu.contains("/public/m3u/")
-        if (accountUsesNumericM3u && cs.contains("/public/m3u/") && cs.endsWith(".m3u", ignoreCase = true)) {
-            return true
-        }
-        return false
+        return accountUsesNumericM3u && cs.contains("/public/m3u/") && cs.endsWith(".m3u", ignoreCase = true)
     }
 
     private fun playlistCacheKey(url: String, suffix: String): String {
@@ -146,21 +145,13 @@ object ChannelRepository {
     }
     
     fun addChannel(channel: Channel) {
-        val source = if (channel.source.isBlank()) "manual" else channel.source
+        val source = channel.source.ifBlank { "manual" }
         val newChannel = channel.copy(id = nextId++, source = source)
         customChannels.add(newChannel)
     }
     
-    fun removeChannel(channelId: Int) {
-        customChannels.removeAll { it.id == channelId }
-    }
-    
     fun getChannelById(id: Int): Channel? {
         return getAllChannels().find { it.id == id }
-    }
-    
-    fun getChannelsByCategory(category: String): List<Channel> {
-        return getAllChannels().filter { it.category == category }
     }
     
     fun getCategories(): List<String> {
@@ -475,12 +466,12 @@ object ChannelRepository {
                 val content = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 connection.disconnect()
                 if (status !in 200..299 || content.isBlank()) {
-                    android.util.Log.e("ChannelRepository", "importFromV216JsonUrl HTTP $status")
+                    Log.e("ChannelRepository", "importFromV216JsonUrl HTTP $status")
                     return@withContext 0
                 }
                 importFromV216JsonBlocking(content, url.trim())
             } catch (e: Exception) {
-                android.util.Log.e("ChannelRepository", "importFromV216JsonUrl failed", e)
+                Log.e("ChannelRepository", "importFromV216JsonUrl failed", e)
                 0
             }
         }
@@ -497,12 +488,12 @@ object ChannelRepository {
         val root = try {
             JSONObject(trimmed)
         } catch (e: Exception) {
-            android.util.Log.e("ChannelRepository", "Invalid v216 JSON", e)
+            Log.e("ChannelRepository", "Invalid v216 JSON", e)
             return 0
         }
 
         val info = root.optJSONArray("info") ?: run {
-            android.util.Log.w("ChannelRepository", "v216 JSON: missing \"info\" array")
+            Log.w("ChannelRepository", "v216 JSON: missing \"info\" array")
             return 0
         }
 
@@ -516,7 +507,7 @@ object ChannelRepository {
     @OptIn(UnstableApi::class)
     private fun streamUrlIdentity(url: String): String {
         val trimmed = url.trim()
-        return if (com.sihiver.mqltv.playback.DrmPlaybackHelper.isDashMpdUrl(trimmed)) {
+        return if (DrmPlaybackHelper.isDashMpdUrl(trimmed)) {
             trimmed.substringBefore('#').substringBefore('?')
         } else {
             trimmed
@@ -574,7 +565,7 @@ object ChannelRepository {
                         customChannels[existingIndex] = updated
                         changed++
                         if (incomingCh.drmLicenseUrl.isNotBlank()) {
-                            android.util.Log.d(
+                            Log.d(
                                 "ChannelRepository",
                                 "DRM merged for '${existing.name}': ${incomingCh.drmLicenseUrl.take(60)}...",
                             )
@@ -615,7 +606,7 @@ object ChannelRepository {
                 changed += beforeDup - customChannels.size
             }
 
-            android.util.Log.d(
+            Log.d(
                 "ChannelRepository",
                 "v216 JSON sync: $changed change(s) (source=$normalizedSource, mergeAccount=$mergeIntoAccount, total=${incoming.size})",
             )
@@ -637,7 +628,7 @@ object ChannelRepository {
             if (streamUrl.isBlank()) continue
 
             result.add(
-                com.sihiver.mqltv.playback.DrmPlaybackHelper.applyV216ImportOverrides(
+                DrmPlaybackHelper.applyV216ImportOverrides(
                     Channel(
                         id = 0,
                         name = item.optString("name", "").trim().ifBlank { "Imported" },
@@ -645,7 +636,7 @@ object ChannelRepository {
                         logo = resolveV216JsonLogo(item),
                         category = resolveV216JsonCategory(item),
                         source = normalizedSource,
-                        drmLicenseUrl = com.sihiver.mqltv.playback.DrmPlaybackHelper.resolveV216JsonDrmLicenseUrl(item),
+                        drmLicenseUrl = DrmPlaybackHelper.resolveV216JsonDrmLicenseUrl(item),
                     ),
                 ),
             )
@@ -708,91 +699,14 @@ object ChannelRepository {
         }
         return ordered.toList()
     }
-
-    /**
-     * Perbaiki channel yang masih menyimpan URL Widevine Verspective (bug impor lama)
-     * dengan mengambil ulang ClearKey dari JSON v216.
-     */
-    suspend fun repairChannelDrmIfStaleVerspective(context: Context, channelId: Int): Boolean {
-        return withContext(Dispatchers.IO) {
-            repairChannelDrmIfStaleVerspectiveBlocking(context, channelId)
-        }
-    }
-
-    fun repairChannelDrmIfStaleVerspectiveBlocking(context: Context, channelId: Int): Boolean {
-        val channel = getChannelById(channelId) ?: return false
-        if (!com.sihiver.mqltv.playback.DrmPlaybackHelper.needsVerspectiveDrmRepair(channel.drmLicenseUrl)) {
-            return false
-        }
-
-        val jsonSources = buildList {
-            channel.source.trim().takeIf { isV216JsonSource(it) }?.let { add(it) }
-            addAll(getPlaylistUrls(context).filter { isV216JsonSource(it) })
-            add("https://tv.mqlspot.my.id/v216.json")
-        }.distinct()
-
-        android.util.Log.d(
-            "ChannelRepository",
-            "Repairing stale Verspective DRM for '${channel.name}' from ${jsonSources.size} JSON source(s)",
-        )
-
-        for (src in jsonSources) {
-            try {
-                val content = fetchTextUrl(src) ?: continue
-                val info = JSONObject(content.trim()).optJSONArray("info") ?: continue
-                var fixed = false
-                for (i in 0 until info.length()) {
-                    val item = info.optJSONObject(i) ?: continue
-                    val streamUrl = item.optString("hls", "").trim()
-                    if (streamUrl.isBlank()) continue
-                    val correctDrm = com.sihiver.mqltv.playback.DrmPlaybackHelper.resolveV216JsonDrmLicenseUrl(item)
-                    val logo = resolveV216JsonLogo(item)
-                    val idx = customChannels.indexOfFirst { it.url == streamUrl }
-                    if (idx < 0) continue
-                    val existing = customChannels[idx]
-                    if (!com.sihiver.mqltv.playback.DrmPlaybackHelper.needsVerspectiveDrmRepair(existing.drmLicenseUrl)) {
-                        continue
-                    }
-                    customChannels[idx] = existing.copy(drmLicenseUrl = correctDrm, logo = logo)
-                    fixed = true
-                    android.util.Log.d(
-                        "ChannelRepository",
-                        "Repaired DRM for '${existing.name}' -> ClearKey",
-                    )
-                }
-                if (fixed) {
-                    saveChannels(context)
-                    val updated = getChannelById(channelId)
-                    return updated?.drmLicenseUrl?.contains("clearkey:", ignoreCase = true) == true
-                }
-            } catch (e: Exception) {
-                android.util.Log.w("ChannelRepository", "DRM repair failed for $src", e)
-            }
-        }
-        return false
-    }
-
     private fun isV216JsonSource(url: String): Boolean {
         val u = url.trim()
         return u.startsWith("http") && (u.endsWith(".json", ignoreCase = true) || u.contains("v216", ignoreCase = true))
     }
 
-    private fun fetchTextUrl(url: String): String? {
-        val connection = (URL(url.trim()).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 15_000
-            readTimeout = 15_000
-            setRequestProperty("Accept", "application/json")
-        }
-        return try {
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val content = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (status in 200..299 && content.isNotBlank()) content else null
-        } finally {
-            connection.disconnect()
-        }
-    }
+
+
+
 
     private fun resolveV216JsonLogo(item: JSONObject): String {
         val logo = item.optString("logo", "").trim()
@@ -838,7 +752,7 @@ object ChannelRepository {
         return withContext(Dispatchers.IO) {
             try {
                 val normalizedUrl = url.trim()
-                android.util.Log.d(
+                Log.d(
                     "ChannelRepository",
                     "Refreshing playlist from server: $normalizedUrl (forceFullFetch=$forceFullFetch)",
                 )
@@ -888,25 +802,25 @@ object ChannelRepository {
                 }
 
                 if (status == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                    android.util.Log.d("ChannelRepository", "Playlist not modified (304): $normalizedUrl")
+                    Log.d("ChannelRepository", "Playlist not modified (304): $normalizedUrl")
                     return@withContext
                 }
 
                 if (status == 401 || status == 403 || status == 404) {
-                    android.util.Log.w(
+                    Log.w(
                         "ChannelRepository",
                         "Playlist refresh got HTTP $status (expired/invalid)."
                     )
                     // Only mark the account session expired when the *account* playlist fails.
                     // The default sample/simple playlist can be unreachable in production and must not block the account.
                     if (isAccountPlaylist) {
-                        android.util.Log.w("ChannelRepository", "Account playlist failed (HTTP $status). Marking expired.")
+                        Log.w("ChannelRepository", "Account playlist failed (HTTP $status). Marking expired.")
                         AuthRepository.markExpiredServer(context)
                     }
                     return@withContext
                 }
                 if (status !in 200..299) {
-                    android.util.Log.e("ChannelRepository", "Playlist refresh failed: HTTP $status")
+                    Log.e("ChannelRepository", "Playlist refresh failed: HTTP $status")
                     return@withContext
                 }
 
@@ -926,17 +840,16 @@ object ChannelRepository {
                 if (normalizedUrl.contains("/api/channels")) {
                     val count = syncMqlTv2ChannelsBlocking(trimmedContent, normalizedUrl, context)
                     saveChannels(context)
-                    prefs.edit().apply {
+                    prefs.edit {
                         putString(hashKey, sha256Hex(trimmedContent))
                         if (newEtag.isNotEmpty()) putString(etagKey, newEtag)
                         if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
-                        apply()
                     }
                     _channelsRevision.value++
                     if (count > 0) {
                         afterPlaylistDataChanged(context)
                     }
-                    android.util.Log.d(
+                    Log.d(
                         "ChannelRepository",
                         "MQLTV2 REST channels refreshed: $count change(s) ($normalizedUrl)",
                     )
@@ -944,17 +857,16 @@ object ChannelRepository {
                 } else if (isV216JsonSource(normalizedUrl) || trimmedContent.startsWith("{")) {
                     val count = importFromV216JsonBlocking(trimmedContent, normalizedUrl, context)
                     saveChannels(context)
-                    prefs.edit().apply {
+                    prefs.edit {
                         putString(hashKey, sha256Hex(trimmedContent))
                         if (newEtag.isNotEmpty()) putString(etagKey, newEtag)
                         if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
-                        apply()
                     }
                     _channelsRevision.value++
                     if (count > 0) {
                         afterPlaylistDataChanged(context)
                     }
-                    android.util.Log.d(
+                    Log.d(
                         "ChannelRepository",
                         "v216 JSON playlist refreshed: $count change(s) ($normalizedUrl)",
                     )
@@ -965,13 +877,12 @@ object ChannelRepository {
                 if (previousHash.isNotEmpty() && newHash == previousHash) {
                     // Content identical: no need to re-parse or touch channels.
                     if (newEtag.isNotEmpty() || newLastModified > 0L) {
-                        prefs.edit().apply {
+                        prefs.edit {
                             if (newEtag.isNotEmpty()) putString(etagKey, newEtag)
                             if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
-                            apply()
                         }
                     }
-                    android.util.Log.d("ChannelRepository", "Playlist content unchanged (hash): $normalizedUrl")
+                    Log.d("ChannelRepository", "Playlist content unchanged (hash): $normalizedUrl")
                     return@withContext
                 }
 
@@ -1071,7 +982,7 @@ object ChannelRepository {
                 for (existing in existingChannels) {
                     if (!newByUrl.containsKey(existing.url)) {
                         channelsToRemove.add(existing)
-                        android.util.Log.d(
+                        Log.d(
                             "ChannelRepository",
                             "Channel removed from server: ${existing.name} (${existing.url})"
                         )
@@ -1083,7 +994,7 @@ object ChannelRepository {
                     val alreadyExists = existingByUrl.containsKey(newCh.url)
                     if (!alreadyExists) {
                         channelsToAdd.add(newCh.copy(id = nextId++))
-                        android.util.Log.d(
+                        Log.d(
                             "ChannelRepository",
                             "New channel from server: ${newCh.name} (${newCh.url})"
                         )
@@ -1109,7 +1020,7 @@ object ChannelRepository {
                             category = server.category,
                             source = if (isAccountPlaylist) SOURCE_ACCOUNT_PLAYLIST else ch.source,
                             // keep existing ID
-                            drmLicenseUrl = if (server.drmLicenseUrl.isNotBlank()) server.drmLicenseUrl else ch.drmLicenseUrl
+                            drmLicenseUrl = server.drmLicenseUrl.ifBlank { ch.drmLicenseUrl }
                         )
                         if (merged != ch) updatedCount++
                         merged
@@ -1151,19 +1062,18 @@ object ChannelRepository {
                 }
 
                 // Update cached fingerprint after a successful parse (even if didChange is false).
-                prefs.edit().apply {
+                prefs.edit {
                     putString(hashKey, newHash)
                     if (newEtag.isNotEmpty()) putString(etagKey, newEtag)
                     if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
-                    apply()
                 }
 
-                android.util.Log.d(
+                Log.d(
                     "ChannelRepository",
                     "Playlist refreshed: ${channelsToRemove.size} removed, ${channelsToAdd.size} added, $updatedCount updated (saved=$didChange)"
                 )
             } catch (e: Exception) {
-                android.util.Log.e("ChannelRepository", "Error refreshing playlist", e)
+                Log.e("ChannelRepository", "Error refreshing playlist", e)
             }
         }
     }
@@ -1189,7 +1099,7 @@ object ChannelRepository {
             try {
                 AuthRepository.syncPlaylistUrlFromLoginApi(context)
             } catch (e: Exception) {
-                android.util.Log.e(
+                Log.e(
                     "ChannelRepository",
                     "syncPlaylistUrlFromLoginApi gagal — lanjut unduh dari URL yang ada",
                     e,
@@ -1205,7 +1115,7 @@ object ChannelRepository {
             if (!ordered.contains(v216Url)) {
                 ordered.add(v216Url)
                 addPlaylistUrl(context, v216Url)
-                android.util.Log.d("ChannelRepository", "Auto-adding v216 JSON: $v216Url")
+                Log.d("ChannelRepository", "Auto-adding v216 JSON: $v216Url")
             }
         }
 
@@ -1213,7 +1123,7 @@ object ChannelRepository {
             loadChannels(context)
             return
         }
-        android.util.Log.d(
+        Log.d(
             "ChannelRepository",
             "syncAllPlaylists: refreshing ${ordered.size} URL(s) (json=${ordered.count { isV216JsonSource(it) }})",
         )
@@ -1272,10 +1182,10 @@ object ChannelRepository {
         val legacy = prefs.getString(KEY_PLAYLIST_URL_LEGACY, "")?.trim().orEmpty()
         if (legacy.isNotEmpty() && !currentSet.contains(legacy)) {
             currentSet.add(legacy)
-            prefs.edit()
-                .remove(KEY_PLAYLIST_URL_LEGACY)
-                .putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet))
-                .apply()
+            prefs.edit {
+                remove(KEY_PLAYLIST_URL_LEGACY)
+                putStringSet(KEY_PLAYLIST_URLS, HashSet(currentSet))
+            }
         }
 
         if (AuthRepository.isLoggedIn(context)) {
@@ -1382,11 +1292,11 @@ object ChannelRepository {
                     .put("drm", ch.drmLicenseUrl)
             )
         }
-        prefs.edit()
-            .putString("custom_channels_json", arr.toString())
-            .putInt("next_id", nextId)
-            .putBoolean("samples_cleared", sampleChannelsCleared)
-            .apply()
+        prefs.edit {
+            putString("custom_channels_json", arr.toString())
+            putInt("next_id", nextId)
+            putBoolean("samples_cleared", sampleChannelsCleared)
+        }
 
         loadRecentlyWatched(context)
         pruneRecentlyWatchedInMemory(context)
@@ -1401,12 +1311,12 @@ object ChannelRepository {
         loadRecentlyWatched(context)
         val removed = pruneRecentlyWatchedInMemory(context)
         if (removed > 0) {
-            android.util.Log.d(
+            Log.d(
                 "ChannelRepository",
                 "Removed $removed stale recently-watched ID(s) after playlist update",
             )
         }
-        com.sihiver.mqltv.tv.TvHomeRecommendations.syncAsync(context)
+        TvHomeRecommendations.syncAsync(context)
     }
     
     fun loadChannels(context: Context) {
@@ -1485,7 +1395,7 @@ object ChannelRepository {
         nextId = 100
         saveChannels(context)
         ensureAccountPlaylistUrlStored(context)
-        android.util.Log.d("ChannelRepository", "All channels cleared (playlist URLs prefs kept)")
+        Log.d("ChannelRepository", "All channels cleared (playlist URLs prefs kept)")
     }
     
     // Recently Watched functionality
@@ -1502,9 +1412,9 @@ object ChannelRepository {
             recentlyWatchedIds.removeAt(recentlyWatchedIds.size - 1)
         }
         saveRecentlyWatched(context)
-        _recentlyWatchedRevision.value = _recentlyWatchedRevision.value + 1
-        android.util.Log.d("ChannelRepository", "Added channel $channelId to recently watched")
-        com.sihiver.mqltv.tv.TvHomeRecommendations.syncAsync(context)
+        _recentlyWatchedRevision.value++
+        Log.d("ChannelRepository", "Added channel $channelId to recently watched")
+        TvHomeRecommendations.syncAsync(context)
     }
     
     fun getRecentlyWatched(): List<Channel> {
@@ -1559,19 +1469,7 @@ object ChannelRepository {
     // Favorites functionality
     private val favoriteIds = mutableSetOf<Int>()
     
-    fun toggleFavorite(context: Context, channelId: Int) {
-        if (favoriteIds.contains(channelId)) {
-            favoriteIds.remove(channelId)
-        } else {
-            favoriteIds.add(channelId)
-        }
-        saveFavorites(context)
-        android.util.Log.d("ChannelRepository", "Toggled favorite for channel $channelId")
-    }
-    
-    fun isFavorite(channelId: Int): Boolean {
-        return favoriteIds.contains(channelId)
-    }
+
     
     fun getFavorites(): List<Channel> {
         val allChannels = getAllChannels()
@@ -1580,13 +1478,7 @@ object ChannelRepository {
         }.sortedBy { it.name }
     }
     
-    private fun saveFavorites(context: Context) {
-        val prefs = context.getSharedPreferences("channels", Context.MODE_PRIVATE)
-        prefs.edit {
-            putString("favorites", favoriteIds.joinToString(","))
-        }
-    }
-    
+
     fun loadFavorites(context: Context) {
         val prefs = context.getSharedPreferences("channels", Context.MODE_PRIVATE)
         val favString = prefs.getString("favorites", "") ?: ""
@@ -1632,7 +1524,7 @@ object ChannelRepository {
                     )
                 }
             } catch (e: Exception) {
-                android.util.Log.e("ChannelRepository", "syncMqlTv2ChannelsBlocking parsing error", e)
+                Log.e("ChannelRepository", "syncMqlTv2ChannelsBlocking parsing error", e)
                 return 0
             }
 
@@ -1649,7 +1541,7 @@ object ChannelRepository {
             customChannels.addAll(incoming)
             changed += incoming.size
 
-            android.util.Log.d(
+            Log.d(
                 "ChannelRepository",
                 "MQLTV2 REST sync complete: total=${incoming.size} channels loaded.",
             )
@@ -1681,12 +1573,12 @@ object ChannelRepository {
 
                 val status = connection.responseCode
                 if (status == 401 || status == 403) {
-                    android.util.Log.w("ChannelRepository", "fetchChannelStreamInfo got HTTP $status. Marking session expired.")
+                    Log.w("ChannelRepository", "fetchChannelStreamInfo got HTTP $status. Marking session expired.")
                     AuthRepository.markExpiredServer(context)
                     return@withContext null
                 }
                 if (status !in 200..299) {
-                    android.util.Log.e("ChannelRepository", "fetchChannelStreamInfo failed: HTTP $status")
+                    Log.e("ChannelRepository", "fetchChannelStreamInfo failed: HTTP $status")
                     return@withContext null
                 }
 
@@ -1694,7 +1586,7 @@ object ChannelRepository {
                 val json = JSONObject(text)
                 val streamUrl = json.optString("streamUrl", "").trim()
                 if (streamUrl.isEmpty()) {
-                    android.util.Log.e("ChannelRepository", "fetchChannelStreamInfo response missing streamUrl")
+                    Log.e("ChannelRepository", "fetchChannelStreamInfo response missing streamUrl")
                     return@withContext null
                 }
 
@@ -1719,14 +1611,14 @@ object ChannelRepository {
                     streamHeaders["Referer"] = referer
                 }
 
-                val finalDrmLicenseUrl = com.sihiver.mqltv.playback.DrmPlaybackHelper.encodeDrmLicenseUrl(drmPart, streamHeaders)
+                val finalDrmLicenseUrl = DrmPlaybackHelper.encodeDrmLicenseUrl(drmPart, streamHeaders)
 
                 channel.copy(
                     url = streamUrl,
                     drmLicenseUrl = finalDrmLicenseUrl
                 )
             } catch (e: Exception) {
-                android.util.Log.e("ChannelRepository", "fetchChannelStreamInfo error", e)
+                Log.e("ChannelRepository", "fetchChannelStreamInfo error", e)
                 null
             }
         }
