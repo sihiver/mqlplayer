@@ -109,6 +109,23 @@ class TvChannelGridAdapter(
                                 return@setOnKeyListener true
                             }
                         }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            val rv = itemView.parent as? RecyclerView
+                            val isRightMost = (position % columns) == (columns - 1)
+                            if (isRightMost || position == itemCount - 1) {
+                                if (position < itemCount - 1 && rv != null) {
+                                    val targetPos = position + 1
+                                    val targetView = rv.layoutManager?.findViewByPosition(targetPos)
+                                    if (targetView != null) {
+                                        targetView.requestFocus()
+                                    } else {
+                                        rv.scrollToPosition(targetPos)
+                                        rv.post { rv.layoutManager?.findViewByPosition(targetPos)?.requestFocus() }
+                                    }
+                                }
+                                return@setOnKeyListener true
+                            }
+                        }
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                             onClick(channel)
                             return@setOnKeyListener true
