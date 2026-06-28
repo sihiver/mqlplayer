@@ -597,6 +597,11 @@ class PlayerActivityExo : ComponentActivity() {
 
             val resolved = DrmPlaybackHelper.resolveChannelForPlayback(channel)
 
+            // Update current channel index to ensure UI overlay shows correct channel number
+            currentChannelIndex.intValue = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
+                .indexOfFirst { it.id == resolved.id }
+                .coerceAtLeast(0)
+
             // Semua jalur putar (grid, overlay daftar channel, nomor, CH±) lewat sini
             ChannelRepository.addToRecentlyWatched(this, resolved.id)
 
