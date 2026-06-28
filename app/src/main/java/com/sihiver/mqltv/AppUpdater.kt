@@ -12,10 +12,20 @@ import android.os.Build
 import android.os.Environment
 import android.util.Log
 import android.widget.Toast
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.LinearLayout
+import android.view.Gravity
+import android.view.ViewGroup
 import androidx.core.content.FileProvider
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.sihiver.mqltv.repository.AuthRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -111,9 +121,9 @@ object AppUpdater {
         builder.show()
     }
 
-    private fun downloadAndInstallUpdate(context: Context, apkUrl: String) {
+    private fun downloadAndInstallUpdate(activity: Activity, apkUrl: String) {
         if (apkUrl.isBlank()) {
-            Toast.makeText(context, "URL Update tidak valid", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "URL Update tidak valid", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -121,33 +131,61 @@ object AppUpdater {
         val absoluteApkUrl = if (apkUrl.startsWith("http://") || apkUrl.startsWith("https://")) {
             apkUrl
         } else {
-            val baseUrl = AuthRepository.getServerBaseUrl(context).trim().removeSuffix("/")
+            val baseUrl = AuthRepository.getServerBaseUrl(activity).trim().removeSuffix("/")
             "$baseUrl${if (apkUrl.startsWith("/")) apkUrl else "/$apkUrl"}"
         }
 
-        Toast.makeText(context, "Mengunduh update...", Toast.LENGTH_SHORT).show()
-
         val request = DownloadManager.Request(Uri.parse(absoluteApkUrl))
-        request.setTitle(context.getString(R.string.app_name) + " Update")
+        request.setTitle(activity.getString(R.string.app_name) + " Update")
         request.setDescription("Mengunduh versi terbaru...")
-        
-        // Android TV sometimes hides notifications, but we set it anyway
         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
 
-        // Save to external files dir (no storage permission required on API 19+)
         val fileName = "update_${System.currentTimeMillis()}.apk"
-        request.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, fileName)
+        request.setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, fileName)
 
-        val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val downloadManager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val downloadId = downloadManager.enqueue(request)
+
+        val layout = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(50, 50, 50, 50)
+            gravity = Gravity.CENTER
+        }
+        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+            max = 100
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val textProgress = TextView(activity).apply {
+            text = "0%"
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 20 }
+        }
+        layout.addView(progressBar)
+        layout.addView(textProgress)
+
+        val progressDialog = AlertDialog.Builder(activity)
+            .setTitle("Mengunduh Update")
+            .setView(layout)
+            .setCancelable(false)
+            .show()
 
         val onComplete = object : BroadcastReceiver() {
             override fun onReceive(ctxt: Context, intent: Intent) {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
                 if (downloadId == id) {
                     try {
-                        context.unregisterReceiver(this)
-                        installApk(context, fileName)
+                        activity.unregisterReceiver(this)
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            progressDialog.dismiss()
+                        }
+                        installApk(activity, fileName)
                     } catch (e: Exception) {
                         Log.e(TAG, "Error during APK install", e)
                     }
@@ -156,9 +194,48 @@ object AppUpdater {
         }
         
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(onComplete, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED)
+            activity.registerReceiver(onComplete, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED)
         } else {
-            context.registerReceiver(onComplete, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
+            activity.registerReceiver(onComplete, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
+        }
+
+        if (activity is LifecycleOwner) {
+            activity.lifecycleScope.launch(Dispatchers.IO) {
+                var downloading = true
+                while (downloading && isActive) {
+                    val query = DownloadManager.Query().setFilterById(downloadId)
+                    val cursor = downloadManager.query(query)
+                    if (cursor != null && cursor.moveToFirst()) {
+                        val statusIndex = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                        val downloadedIndex = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                        val totalIndex = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                        
+                        if (statusIndex != -1 && downloadedIndex != -1 && totalIndex != -1) {
+                            val status = cursor.getInt(statusIndex)
+                            val downloaded = cursor.getInt(downloadedIndex)
+                            val total = cursor.getInt(totalIndex)
+
+                            if (status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED) {
+                                downloading = false
+                            }
+
+                            if (total > 0) {
+                                val progress = ((downloaded * 100L) / total).toInt()
+                                withContext(Dispatchers.Main) {
+                                    if (progressDialog.isShowing) {
+                                        progressBar.progress = progress
+                                        textProgress.text = "$progress%"
+                                    }
+                                }
+                            }
+                        }
+                        cursor.close()
+                    } else {
+                        cursor?.close()
+                    }
+                    delay(500)
+                }
+            }
         }
     }
 
