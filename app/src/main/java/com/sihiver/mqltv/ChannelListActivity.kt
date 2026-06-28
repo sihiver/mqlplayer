@@ -119,14 +119,16 @@ class ChannelListActivity : ComponentActivity() {
         
         // Initial focus
         val initialIndex = ChannelRepository.getInitialChannelListOverlayListIndex(currentChannelId, selectedCategory)
-        recyclerChannels.post {
-            if (initialIndex >= 0 && initialIndex < recyclerChannels.adapter!!.itemCount) {
-                recyclerChannels.layoutManager?.scrollToPosition(initialIndex)
+        if (initialIndex >= 0 && initialIndex < recyclerChannels.adapter!!.itemCount) {
+            recyclerChannels.layoutManager?.scrollToPosition(initialIndex)
+            recyclerChannels.postDelayed({
                 recyclerChannels.findViewHolderForAdapterPosition(initialIndex)?.itemView?.requestFocus()
                     ?: recyclerChannels.requestFocus()
-            } else {
+            }, 100)
+        } else {
+            recyclerChannels.postDelayed({
                 recyclerChannels.requestFocus()
-            }
+            }, 100)
         }
     }
     

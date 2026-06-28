@@ -74,6 +74,13 @@ class ChannelOverlayAdapter(
 
             val isCurrent = channel.id == currentChannelId
             tvPlayingIndicator.visibility = if (isCurrent) View.VISIBLE else View.GONE
+            
+            if (isCurrent) {
+                tvName.setTextColor(android.graphics.Color.parseColor("#E50914"))
+                tvPlayingIndicator.setTextColor(android.graphics.Color.parseColor("#E50914"))
+            } else {
+                tvName.setTextColor(android.graphics.Color.parseColor("#FFFFFF"))
+            }
         }
     }
 }
