@@ -294,6 +294,13 @@ class MainActivity : ComponentActivity() {
         // Load saved channels on IO thread to avoid blocking main thread
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             ChannelRepository.loadChannels(this@MainActivity)
+            
+            // Auto update channels in background
+            try {
+                ChannelRepository.syncAllPlaylistsFromServer(this@MainActivity, forceFullFetch = false)
+            } catch (e: Exception) {
+                android.util.Log.e("MainActivity", "Auto update channels failed", e)
+            }
         }
 
         val authPlaylistUrl = AuthRepository.getResolvedPlaylistUrl(this).trim()

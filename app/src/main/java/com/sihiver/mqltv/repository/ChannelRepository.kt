@@ -896,15 +896,9 @@ object ChannelRepository {
                 }
 
                 val newHash = sha256Hex(content)
-                if (previousHash.isNotEmpty() && newHash == previousHash) {
+                if (!forceFullFetch && previousHash.isNotEmpty() && newHash == previousHash) {
                     // Content identical: no need to re-parse or touch channels.
-                    if (newEtag.isNotEmpty() || newLastModified > 0L) {
-                        prefs.edit {
-                            if (newEtag.isNotEmpty()) putString(etagKey, newEtag)
-                            if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
-                        }
-                    }
-                    Log.d("ChannelRepository", "Playlist content unchanged (hash): $normalizedUrl")
+                    android.util.Log.d("ChannelRepository", "Playlist content unchanged (hash): $normalizedUrl")
                     return@withContext
                 }
 

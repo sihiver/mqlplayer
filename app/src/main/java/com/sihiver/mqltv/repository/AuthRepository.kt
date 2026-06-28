@@ -660,7 +660,7 @@ object AuthRepository {
         val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
         val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
 
-        val fullPlaylistUrl = "$usedBase/api/channels"
+        val fullPlaylistUrl = "$usedBase/api/channels?limit=1000"
 
         saveSession(
             context = context,

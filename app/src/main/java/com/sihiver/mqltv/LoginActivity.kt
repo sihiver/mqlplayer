@@ -652,7 +652,7 @@ class LoginActivity : ComponentActivity() {
             val expiresAtMillis = AuthRepository.parseExpiresAtMillis(expiresAtRaw)
             val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
 
-            val fullPlaylistUrl = "$usedBaseUrl/api/channels"
+            val fullPlaylistUrl = "$usedBaseUrl/api/channels?limit=1000"
 
             if (isExpired) {
                 return@withContext LoginResult.Expired(
