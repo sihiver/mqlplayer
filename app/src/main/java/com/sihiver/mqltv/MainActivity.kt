@@ -293,6 +293,9 @@ class MainActivity : ComponentActivity() {
 
         // Load saved channels on IO thread to avoid blocking main thread
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            // Check for OTA app update
+            AppUpdater.checkForUpdate(this@MainActivity)
+
             ChannelRepository.loadChannels(this@MainActivity)
             
             // Auto update channels in background
