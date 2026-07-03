@@ -24,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -292,7 +294,7 @@ class MainActivity : ComponentActivity() {
         }
 
         // Load saved channels on IO thread to avoid blocking main thread
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        lifecycleScope.launch(Dispatchers.IO) {
             // Check for OTA app update
             AppUpdater.checkForUpdate(this@MainActivity)
 
@@ -300,11 +302,11 @@ class MainActivity : ComponentActivity() {
             
             // Auto update channels in background
             try {
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     Toast.makeText(this@MainActivity, "Memperbarui daftar channel...", Toast.LENGTH_SHORT).show()
                 }
                 ChannelRepository.syncAllPlaylistsFromServer(this@MainActivity, forceFullFetch = true)
-                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withContext(Dispatchers.Main) {
                     Toast.makeText(this@MainActivity, "Channel berhasil diperbarui!", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
@@ -538,7 +540,7 @@ class MainActivity : ComponentActivity() {
                     val headerFavoritesFocusRequester = remember { FocusRequester() }
                     val liveGridEntryFocusRequester = remember { FocusRequester() }
                     val sidebarWidth by animateDpAsState(
-                        targetValue = if (sidebarExpanded) 220.dp else 72.dp,
+                        targetValue = if (sidebarExpanded) 220.dp else 56.dp,
                         animationSpec = tween(
                             durationMillis = 250,
                             easing = FastOutSlowInEasing
@@ -561,7 +563,7 @@ class MainActivity : ComponentActivity() {
 
                     // Konten pakai padding kiri = rail collapsed; sidebar di-overlay saat melebar
                     // supaya lebar grid (6 kolom) tidak ikut menyempit.
-                    val tvCollapsedSidebarWidth = 72.dp
+                    val tvCollapsedSidebarWidth = 56.dp
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1231,7 +1233,7 @@ fun LiveChannelsScreen(
     }
 
     LaunchedEffect(refreshKey, channelsRevision) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             ChannelRepository.loadChannels(context)
             ChannelRepository.loadRecentlyWatched(context)
             ChannelRepository.loadFavorites(context)
@@ -2073,7 +2075,7 @@ fun MovieChannelsScreen(
     }
 
     LaunchedEffect(refreshKey, channelsRevision) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             ChannelRepository.loadChannels(context)
             ChannelRepository.loadRecentlyWatched(context)
             ChannelRepository.loadFavorites(context)
@@ -2158,7 +2160,7 @@ fun RadioChannelsScreen(
     }
 
     LaunchedEffect(refreshKey, channelsRevision) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             ChannelRepository.loadChannels(context)
             ChannelRepository.loadRecentlyWatched(context)
             ChannelRepository.loadFavorites(context)
@@ -2640,7 +2642,7 @@ fun MainActivity.setupAddChannelUi(
                     }
                     "file" -> {
                         getPickedM3u()?.let { uri ->
-                            val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val content = withContext(Dispatchers.IO) {
                                 contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
                             }
                             ChannelRepository.importFromM3U(content, source = uri.toString())
@@ -2715,7 +2717,7 @@ fun MainActivity.setupAddChannelUi(
                     }
                     "file" -> {
                         getPickedJson()?.let { uri ->
-                            val content = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val content = withContext(Dispatchers.IO) {
                                 contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
                             }
                             ChannelRepository.importFromV216Json(content, source = uri.toString())

@@ -10,4 +10,5 @@
     <string name="tv_channel_recently_watched">Terakhir Ditonton</string>
     <string name="tv_channel_recently_watched_desc">Lanjutkan menonton channel TV terakhir Anda di MQLTV</string>
     <string name="tv_program_live_tv">Live TV</string>
+    <string name="download_progress_percent">%1$d%%</string>
 </resources>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/sidebar_root"
-    android:layout_width="72dp"
+    android:layout_width="56dp"
     android:layout_height="match_parent"
     android:background="@drawable/bg_sidebar_tv"
     android:orientation="vertical"
@@ -12,7 +12,7 @@
     <FrameLayout
         android:id="@+id/sidebar_logo_container"
         android:layout_width="match_parent"
-        android:layout_height="72dp"
+        android:layout_height="56dp"
         android:layout_marginBottom="8dp"
         android:paddingHorizontal="10dp"
         android:visibility="gone">

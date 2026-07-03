@@ -16,7 +16,8 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.LinearLayout
 import android.view.Gravity
-import android.view.ViewGroup
+import androidx.core.net.toUri
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -30,6 +31,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.time.Duration.Companion.milliseconds
 
 object AppUpdater {
 
@@ -53,7 +55,7 @@ object AppUpdater {
                 } else {
                     pInfo.versionCode
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 0
             }
             Log.d(TAG, "Current version: $currentVersion, Latest version: ${updateInfo.versionCode}")
@@ -135,7 +137,7 @@ object AppUpdater {
             "$baseUrl${if (apkUrl.startsWith("/")) apkUrl else "/$apkUrl"}"
         }
 
-        val request = DownloadManager.Request(Uri.parse(absoluteApkUrl))
+        val request = DownloadManager.Request(absoluteApkUrl.toUri())
         request.setTitle(activity.getString(R.string.app_name) + " Update")
         request.setDescription("Mengunduh versi terbaru...")
         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -193,11 +195,12 @@ object AppUpdater {
             }
         }
         
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.registerReceiver(onComplete, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED)
-        } else {
-            activity.registerReceiver(onComplete, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
-        }
+        ContextCompat.registerReceiver(
+            activity,
+            onComplete,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
 
         if (activity is LifecycleOwner) {
             activity.lifecycleScope.launch(Dispatchers.IO) {
@@ -224,7 +227,7 @@ object AppUpdater {
                                 withContext(Dispatchers.Main) {
                                     if (progressDialog.isShowing) {
                                         progressBar.progress = progress
-                                        textProgress.text = "$progress%"
+                                        textProgress.text = activity.getString(R.string.download_progress_percent, progress)
                                     }
                                 }
                             }
@@ -233,7 +236,7 @@ object AppUpdater {
                     } else {
                         cursor?.close()
                     }
-                    delay(500)
+                    delay(500.milliseconds)
                 }
             }
         }
