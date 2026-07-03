@@ -300,7 +300,13 @@ class MainActivity : ComponentActivity() {
             
             // Auto update channels in background
             try {
-                ChannelRepository.syncAllPlaylistsFromServer(this@MainActivity, forceFullFetch = false)
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    Toast.makeText(this@MainActivity, "Memperbarui daftar channel...", Toast.LENGTH_SHORT).show()
+                }
+                ChannelRepository.syncAllPlaylistsFromServer(this@MainActivity, forceFullFetch = true)
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    Toast.makeText(this@MainActivity, "Channel berhasil diperbarui!", Toast.LENGTH_SHORT).show()
+                }
             } catch (e: Exception) {
                 android.util.Log.e("MainActivity", "Auto update channels failed", e)
             }
