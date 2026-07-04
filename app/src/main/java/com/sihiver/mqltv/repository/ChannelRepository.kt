@@ -258,8 +258,19 @@ object ChannelRepository {
      * Urutan channel untuk input nomor & CH± di player — sama dengan grid Live untuk tab terakhir
      * (dari grid atau setelah pilih channel dari overlay).
      */
-    fun getChannelsOrderedForActiveLiveTab(context: Context): List<Channel> {
-        val all = getAllChannels().filterNot {
+    fun getChannelsOrderedForActiveLiveTab(context: Context, currentChannelId: Int = -1): List<Channel> {
+        val allChannelsRaw = getAllChannels()
+        val currentChannel = if (currentChannelId != -1) allChannelsRaw.find { it.id == currentChannelId } else null
+        val isMovie = currentChannel?.category?.contains("movie", ignoreCase = true) == true
+        val isRadio = currentChannel?.category?.contains("radio", ignoreCase = true) == true
+
+        if (isMovie) {
+            return allChannelsRaw.filter { it.category.contains("movie", ignoreCase = true) }
+        } else if (isRadio) {
+            return allChannelsRaw.filter { it.category.contains("radio", ignoreCase = true) }
+        }
+
+        val all = allChannelsRaw.filterNot {
             it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
         }
         val tab = peekLastLiveGridTabWhenOpeningPlayer(context)?.trim().orEmpty()
@@ -270,13 +281,21 @@ object ChannelRepository {
     }
 
     /** Keys overlay ChannelListActivity (sama urutan/kategori dengan PlayerChannelListOverlay). */
-    fun getChannelListOverlayCategoryKeys(): List<String> {
-        val allChannels = getAllChannels()
-        val categories = allChannels
+    fun getChannelListOverlayCategoryKeys(currentChannelId: Int = -1): List<String> {
+        val allChannelsRaw = getAllChannels()
+        val currentChannel = if (currentChannelId != -1) allChannelsRaw.find { it.id == currentChannelId } else null
+        val isMovie = currentChannel?.category?.contains("movie", ignoreCase = true) == true
+        val isRadio = currentChannel?.category?.contains("radio", ignoreCase = true) == true
+
+        val categories = allChannelsRaw
+            .filter {
+                if (isMovie) it.category.contains("movie", ignoreCase = true)
+                else if (isRadio) it.category.contains("radio", ignoreCase = true)
+                else !it.category.contains("movie", ignoreCase = true) && !it.category.contains("radio", ignoreCase = true)
+            }
             .map { it.category.trim() }
             .filter { it.isNotEmpty() }
             .distinctBy { it.lowercase(Locale.getDefault()) }
-            .filterNot { it.contains("movie", ignoreCase = true) || it.contains("radio", ignoreCase = true) }
         val ordered = prioritizeLiveCategoryTabOrder(categories)
         return buildList {
             add("all")
@@ -286,18 +305,29 @@ object ChannelRepository {
         }
     }
 
-    fun getFilteredChannelsForOverlayCategoryKey(selectedKey: String): List<Channel> {
-        val allChannels = getAllChannels().filterNot {
-            it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
+    fun getFilteredChannelsForOverlayCategoryKey(selectedKey: String, currentChannelId: Int = -1): List<Channel> {
+        val allChannelsRaw = getAllChannels()
+        val currentChannel = if (currentChannelId != -1) allChannelsRaw.find { it.id == currentChannelId } else null
+        val isMovie = currentChannel?.category?.contains("movie", ignoreCase = true) == true
+        val isRadio = currentChannel?.category?.contains("radio", ignoreCase = true) == true
+
+        val allChannels = allChannelsRaw.filter {
+            if (isMovie) it.category.contains("movie", ignoreCase = true)
+            else if (isRadio) it.category.contains("radio", ignoreCase = true)
+            else !it.category.contains("movie", ignoreCase = true) && !it.category.contains("radio", ignoreCase = true)
         }
-        val favorites = getFavorites().filterNot {
-            it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
+        val favorites = getFavorites().filter {
+            if (isMovie) it.category.contains("movie", ignoreCase = true)
+            else if (isRadio) it.category.contains("radio", ignoreCase = true)
+            else !it.category.contains("movie", ignoreCase = true) && !it.category.contains("radio", ignoreCase = true)
         }
         return when (selectedKey) {
             "all" -> sortLiveChannelsLocalSportsFirst(allChannels)
             "favorites" -> favorites
-            "recent" -> getRecentlyWatched().filterNot {
-                it.category.contains("movie", ignoreCase = true) || it.category.contains("radio", ignoreCase = true)
+            "recent" -> getRecentlyWatched().filter {
+                if (isMovie) it.category.contains("movie", ignoreCase = true)
+                else if (isRadio) it.category.contains("radio", ignoreCase = true)
+                else !it.category.contains("movie", ignoreCase = true) && !it.category.contains("radio", ignoreCase = true)
             }
             else -> allChannels.filter { ch ->
                 ch.category.trim().equals(selectedKey, ignoreCase = true)
@@ -326,7 +356,7 @@ object ChannelRepository {
     }
 
     fun resolveInitialChannelListOverlayCategory(context: Context, channelId: Int): String {
-        val keys = getChannelListOverlayCategoryKeys()
+        val keys = getChannelListOverlayCategoryKeys(channelId)
         val lastLive = peekLastLiveGridTabWhenOpeningPlayer(context)?.trim().orEmpty()
 
         if (lastLive.isNotEmpty()) {

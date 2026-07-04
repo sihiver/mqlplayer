@@ -253,7 +253,7 @@ class PlayerActivityExo : ComponentActivity() {
         if (typed == null || typed <= 0) return
 
         ChannelRepository.loadChannels(this)
-        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
+        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
         val index = typed - 1
         if (index !in channels.indices) {
             android.widget.Toast.makeText(this, "Channel $typed tidak ada", android.widget.Toast.LENGTH_SHORT).show()
@@ -598,7 +598,7 @@ class PlayerActivityExo : ComponentActivity() {
             val resolved = DrmPlaybackHelper.resolveChannelForPlayback(channel)
 
             // Update current channel index to ensure UI overlay shows correct channel number
-            currentChannelIndex.intValue = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
+            currentChannelIndex.intValue = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, resolved.id)
                 .indexOfFirst { it.id == resolved.id }
                 .coerceAtLeast(0)
 
@@ -928,7 +928,7 @@ class PlayerActivityExo : ComponentActivity() {
     }
     
     private fun switchToNextChannel(previous: Boolean) {
-        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
+        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
         if (channels.isEmpty()) return
         
         var currentIndex = channels.indexOfFirst { it.id == channelId }
@@ -956,7 +956,7 @@ class PlayerActivityExo : ComponentActivity() {
         try {
             channelId = channel.id
             currentChannelIndex.intValue =
-                ChannelRepository.getChannelsOrderedForActiveLiveTab(this).indexOfFirst { it.id == channelId }
+                ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId).indexOfFirst { it.id == channelId }
             
             Log.d("PlayerActivityExo", "Switching to channel: ${channel.name}, URL: ${channel.url}")
             

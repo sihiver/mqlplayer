@@ -274,7 +274,7 @@ class PlayerActivityVLC : ComponentActivity() {
         if (typed == null || typed <= 0) return
 
         ChannelRepository.loadChannels(this)
-        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
+        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
         val index = typed - 1
         if (index !in channels.indices) {
             android.widget.Toast.makeText(this, "Channel $typed tidak ada", android.widget.Toast.LENGTH_SHORT).show()
@@ -909,7 +909,7 @@ class PlayerActivityVLC : ComponentActivity() {
 
         if (event.action != KeyEvent.ACTION_DOWN) return false
 
-        val orderedChannels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this)
+        val orderedChannels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
         var currentIndex = orderedChannels.indexOfFirst { it.id == channelId }
         var activeChannels = orderedChannels
         if (currentIndex == -1) {

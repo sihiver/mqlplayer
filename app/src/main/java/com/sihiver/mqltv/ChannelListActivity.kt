@@ -75,7 +75,7 @@ class ChannelListActivity : ComponentActivity() {
         selectedCategory = ChannelRepository.resolveInitialChannelListOverlayCategory(this, currentChannelId)
         
         allChannels = ChannelRepository.getAllChannels()
-        categoryKeys = buildCategoryKeys(allChannels)
+        categoryKeys = ChannelRepository.getChannelListOverlayCategoryKeys(currentChannelId)
         if (categoryKeys.isEmpty()) {
             categoryKeys = listOf("all")
         }
@@ -156,7 +156,7 @@ class ChannelListActivity : ComponentActivity() {
     private fun updateHeaderAndList() {
         tvHeaderCategory.text = categoryLabel(selectedCategory)
         
-        val filteredChannels = ChannelRepository.getFilteredChannelsForOverlayCategoryKey(selectedCategory)
+        val filteredChannels = ChannelRepository.getFilteredChannelsForOverlayCategoryKey(selectedCategory, currentChannelId)
         adapter.updateData(filteredChannels, selectedCategory)
     }
 
@@ -182,39 +182,6 @@ class ChannelListActivity : ComponentActivity() {
         }, 20)
     }
 
-    private fun buildCategoryKeys(channels: List<Channel>): List<String> {
-        val categories = channels
-            .map { it.category.trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase(Locale.ROOT) }
-            .filterNot { it.contains("movie", ignoreCase = true) || it.contains("radio", ignoreCase = true) }
-
-        val priorityLabels = listOf("Local", "Sports")
-        val usedLower = mutableSetOf<String>()
-        val prioritized = mutableListOf<String>()
-        for (label in priorityLabels) {
-            val match = categories.firstOrNull { it.equals(label, ignoreCase = true) }
-            if (match != null) {
-                val key = match.lowercase(Locale.ROOT)
-                if (key !in usedLower) {
-                    usedLower.add(key)
-                    prioritized.add(match)
-                }
-            }
-        }
-        val rest = categories
-            .filter { it.lowercase(Locale.ROOT) !in usedLower }
-            .sortedBy { it.lowercase(Locale.ROOT) }
-
-        val ordered = prioritized + rest
-
-        return buildList {
-            add("all")
-            add("favorites")
-            add("recent")
-            addAll(ordered)
-        }
-    }
 
     private fun categoryLabel(key: String): String {
         return when {
