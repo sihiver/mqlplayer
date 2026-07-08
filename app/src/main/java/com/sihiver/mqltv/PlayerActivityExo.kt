@@ -86,6 +86,8 @@ class PlayerActivityExo : ComponentActivity() {
 
     private var isClosingPlayer: Boolean = false
     private var isReleasingPlayer: Boolean = false
+    // Guard to avoid concurrent initializations which can create multiple players
+    private var isInitializingPlayer: Boolean = false
 
     private var idleCloseTimeoutMs: Long = 0L
     private var lastUserInteractionAtMs: Long = 0L
@@ -565,6 +567,12 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun initializePlayer() {
+        // Prevent concurrent initialize calls which may create multiple players and cause
+        // overlapping audio. If a player already exists or initialization is in progress,
+        // skip starting another initialization.
+        if (exoPlayer != null || isInitializingPlayer) return
+        isInitializingPlayer = true
+
         lifecycleScope.launch {
             ChannelRepository.loadChannels(this@PlayerActivityExo)
 
@@ -575,14 +583,19 @@ class PlayerActivityExo : ComponentActivity() {
                 null
             }
 
-            if (resolved == null) {
-                Log.e("PlayerActivityExo", "Channel stream info fetch failed or null for ID: $channelId")
-                android.widget.Toast.makeText(this@PlayerActivityExo, "Gagal memuat channel", android.widget.Toast.LENGTH_SHORT).show()
-                finish()
-                return@launch
-            }
+            try {
+                if (resolved == null) {
+                    Log.e("PlayerActivityExo", "Channel stream info fetch failed or null for ID: $channelId")
+                    android.widget.Toast.makeText(this@PlayerActivityExo, "Gagal memuat channel", android.widget.Toast.LENGTH_SHORT).show()
+                    finish()
+                    return@launch
+                }
 
-            setupPlayerWithChannel(resolved)
+                setupPlayerWithChannel(resolved)
+            } finally {
+                // initialization finished (either success or failure)
+                isInitializingPlayer = false
+            }
         }
     }
 
@@ -903,6 +916,8 @@ class PlayerActivityExo : ComponentActivity() {
         } finally {
             exoPlayer = null
             isReleasingPlayer = false
+            // If a previous initialization was ongoing/blocked, ensure the flag is cleared
+            isInitializingPlayer = false
         }
     }
 
