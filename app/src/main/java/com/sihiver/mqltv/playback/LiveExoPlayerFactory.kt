@@ -9,6 +9,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.sihiver.mqltv.model.Channel
@@ -32,7 +34,19 @@ object LiveExoPlayerFactory {
         val effectiveDrm = DrmPlaybackHelper.sanitizeForPlayback(playbackChannel.drmLicenseUrl)
         val httpFactory = DrmPlaybackHelper.createHttpDataSourceFactory(effectiveDrm)
         val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-        val renderersFactory = NextRenderersFactory(context).apply {
+        val renderersFactory = object : NextRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                val defaultSink = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+                return DiscontinuityIgnoringAudioSink(defaultSink)
+            }
+        }.apply {
             setEnableDecoderFallback(true)
             val extensionMode = when (accelerationSetting) {
                 "SW (Software)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER

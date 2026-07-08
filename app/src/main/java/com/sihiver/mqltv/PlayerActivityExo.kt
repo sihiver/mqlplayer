@@ -46,6 +46,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.sihiver.mqltv.model.Channel
@@ -55,6 +57,7 @@ import com.sihiver.mqltv.service.PresenceManager
 import com.sihiver.mqltv.playback.VideoDisplayHelper
 import com.sihiver.mqltv.tv.TvHomeRecommendations
 import com.sihiver.mqltv.playback.DrmPlaybackHelper
+import com.sihiver.mqltv.playback.DiscontinuityIgnoringAudioSink
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
@@ -631,7 +634,19 @@ class PlayerActivityExo : ComponentActivity() {
 
             // Use NextRenderersFactory for MPEG-L2 audio support
             // EXTENSION_RENDERER_MODE_PREFER = FFmpeg preferred for audio, but MediaCodec for video
-            val renderersFactory = NextRenderersFactory(this).apply {
+            val renderersFactory = object : NextRenderersFactory(this@PlayerActivityExo) {
+                override fun buildAudioSink(
+                    context: android.content.Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink {
+                    val defaultSink = DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .build()
+                    return DiscontinuityIgnoringAudioSink(defaultSink)
+                }
+            }.apply {
                 setEnableDecoderFallback(true)
 
                 // Map setting "acceleration" ke prioritas decoder.
