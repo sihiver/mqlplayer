@@ -9,8 +9,10 @@ import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.tv.TvHomeRecommendations
 import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -1637,11 +1639,43 @@ object ChannelRepository {
                 }
 
                 val status = connection.responseCode
-                if (status == 401 || status == 403) {
-                    Log.w("ChannelRepository", "fetchChannelStreamInfo got HTTP $status. Marking session expired.")
+                if (status == 401) {
+                    Log.w("ChannelRepository", "fetchChannelStreamInfo got HTTP 401. Marking session expired.")
                     AuthRepository.markExpiredServer(context)
                     return@withContext null
                 }
+
+                if (status == 403 || status == 404) {
+                    val errorStream = connection.errorStream
+                    if (errorStream != null) {
+                        try {
+                            val errText = errorStream.bufferedReader().use { it.readText() }
+                            val errJson = JSONObject(errText)
+                            val errorMsg = errJson.optString("error", "").lowercase()
+                            
+                            if (status == 403 && errorMsg.contains("subscription tidak aktif")) {
+                                Log.w("ChannelRepository", "Subscription inactive. Marking expired.")
+                                AuthRepository.markExpiredServer(context)
+                                return@withContext null
+                            }
+                        } catch (e: Exception) {
+                            Log.e("ChannelRepository", "Failed to parse 403/404 error", e)
+                        }
+                    }
+
+                    Log.w("ChannelRepository", "Channel missing/unauthorized (HTTP $status). Triggering background sync.")
+                    // Jalankan sync di background agar daftar channel up to date tanpa melempar user ke layar expired
+                    @Suppress("OPT_IN_USAGE")
+                    GlobalScope.launch(Dispatchers.IO) {
+                        try {
+                            syncAllPlaylistsFromServer(context, forceFullFetch = true)
+                        } catch (e: Exception) {
+                            Log.e("ChannelRepository", "Failed to background sync channels", e)
+                        }
+                    }
+                    return@withContext null
+                }
+
                 if (status !in 200..299) {
                     Log.e("ChannelRepository", "fetchChannelStreamInfo failed: HTTP $status")
                     return@withContext null

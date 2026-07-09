@@ -300,15 +300,10 @@ class MainActivity : ComponentActivity() {
 
             ChannelRepository.loadChannels(this@MainActivity)
             
-            // Auto update channels in background
+            // Auto update channels in background — delayed slightly to let UI render first
+            kotlinx.coroutines.delay(2_000)
             try {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "Memperbarui daftar channel...", Toast.LENGTH_SHORT).show()
-                }
                 ChannelRepository.syncAllPlaylistsFromServer(this@MainActivity, forceFullFetch = true)
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "Channel berhasil diperbarui!", Toast.LENGTH_SHORT).show()
-                }
             } catch (e: Exception) {
                 android.util.Log.e("MainActivity", "Auto update channels failed", e)
             }
@@ -859,7 +854,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        ChannelRepository.loadChannels(this)
+        // Load from disk on IO thread — don't block main thread
+        lifecycleScope.launch(Dispatchers.IO) {
+            ChannelRepository.loadChannels(this@MainActivity)
+            ChannelRepository.loadRecentlyWatched(this@MainActivity)
+        }
         // Sinkron DRM dari playlist.json akun (M3U tidak membawa url_license)
         if (AuthRepository.isLoggedIn(this)) {
             lifecycleScope.launch {
@@ -870,8 +869,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        ChannelRepository.loadRecentlyWatched(this)
-        TvHomeRecommendations.syncAsync(this, activity = this)
+        // Defer TvHomeRecommendations agar tidak bersaing dengan sync awal
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(3_000)
+            TvHomeRecommendations.syncAsync(this@MainActivity, activity = this@MainActivity)
+        }
         startExpiryWatcher()
         startPlaylistAutoRefresh()
     }
