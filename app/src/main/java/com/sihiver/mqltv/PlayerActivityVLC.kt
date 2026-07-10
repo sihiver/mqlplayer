@@ -44,6 +44,7 @@ import com.sihiver.mqltv.service.PresenceManager
 import com.sihiver.mqltv.tv.TvHomeRecommendations
 import com.sihiver.mqltv.playback.VideoDisplayHelper
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -92,6 +93,10 @@ class PlayerActivityVLC : ComponentActivity() {
     private var idleCloseRunnable: Runnable? = null
 
     private lateinit var presenceManager: PresenceManager
+
+    // Flag untuk HW→SW fallback: true = sudah pakai SW karena HW gagal di perangkat ini
+    private var forceSoftwareDecoder: Boolean = false
+    private var hwFallbackJob: Job? = null
 
     private fun startExpiryWatcher() {
         expiryWatcherJob?.cancel()
@@ -610,8 +615,7 @@ class PlayerActivityVLC : ComponentActivity() {
             }
             
             val options = arrayListOf(
-                "--aout=opensles",
-                "--audio-time-stretch",
+                "--aout=audiotrack",
                 "--avcodec-skiploopfilter=1",
                 "--avcodec-skip-frame=0",
                 "--avcodec-skip-idct=0",
@@ -620,7 +624,12 @@ class PlayerActivityVLC : ComponentActivity() {
                 "--file-caching=1500",
                 "--drop-late-frames",
                 "--skip-frames",
-                avcodecHwOptionForAcceleration(settings.acceleration)
+                "--no-spu",
+                "--no-osd",
+                "--no-sub-autodetect-file",
+                "--sub-track=-1",
+                // Jika sudah pernah gagal HW sebelumnya (dmabuf/SELinux block), langsung pakai SW
+                if (forceSoftwareDecoder) "--avcodec-hw=none" else avcodecHwOptionForAcceleration(settings.acceleration)
             )
             
             libVLC = LibVLC(this, options)
@@ -667,6 +676,9 @@ class PlayerActivityVLC : ComponentActivity() {
                         MediaPlayer.Event.Vout -> {
                             Log.d("PlayerActivityVLC", "Event: Vout count=${event.voutCount}")
                             if (event.voutCount > 0) {
+                                // HW decoder berhasil render video — batalkan fallback timer
+                                hwFallbackJob?.cancel()
+                                hwFallbackJob = null
                                 val vw = vlcPlayer?.let { p ->
                                     try {
                                         p.javaClass.getMethod("getVideoWidth").invoke(p) as? Int ?: 0
@@ -686,7 +698,7 @@ class PlayerActivityVLC : ComponentActivity() {
                                 }
                                 if (!isVideoReady.value) {
                                     isVideoReady.value = true
-                                    Log.d("PlayerActivityVLC", "Video ready")
+                                    Log.d("PlayerActivityVLC", "Video ready (${if (forceSoftwareDecoder) "SW" else "HW"}")
                                     isBuffering.value = false
                                 }
                             }
@@ -719,24 +731,70 @@ class PlayerActivityVLC : ComponentActivity() {
             vlcPlayer?.attachViews(videoLayout, null, false, false)
             
             val media = Media(libVLC, Uri.parse(ch.url)).apply {
-                applyHwDecoderToMedia(this, settings.acceleration)
+                if (forceSoftwareDecoder) {
+                    // Paksa SW decoder via per-media API (menambahkan :no-mediacodec :no-iomx)
+                    try {
+                        setHWDecoderEnabled(false, false)
+                    } catch (e: Exception) {
+                        Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
+                    }
+                } else {
+                    // Coba HW decoder sesuai pengaturan pengguna
+                    applyHwDecoderToMedia(this, settings.acceleration)
+                }
                 addOption(":network-caching=1500")
                 addOption(":live-caching=1500")
             }
-            
+
             vlcPlayer?.media = media
             media.release()
-            
+
             // Reset video ready state
             isVideoReady.value = false
             pendingPlay = false
-            
+
             // Langsung play dengan volume normal
             vlcPlayer?.volume = 100
             applyAspectRatioSetting(vlcPlayer, settings.aspectRatio)
             vlcPlayer?.play()
-            
-            Log.d("PlayerActivityVLC", "Video playing with full audio")
+
+            Log.d("PlayerActivityVLC", "Video playing (${if (forceSoftwareDecoder) "SW forced" else settings.acceleration})")
+
+            // Jika memakai HW decoder, pasang fallback timer 4 detik.
+            // Jika video tidak muncul dalam waktu itu, kemungkinan dmabuf/SELinux block → beralih ke SW.
+            if (!forceSoftwareDecoder) {
+                hwFallbackJob?.cancel()
+                hwFallbackJob = lifecycleScope.launch {
+                    delay(4_000L)
+                    if (!isVideoReady.value) {
+                        Log.w("PlayerActivityVLC", "HW decoder timeout — falling back to SW decoder")
+                        forceSoftwareDecoder = true
+                        // Reinisialisasi player dengan SW decoder
+                        runOnUiThread {
+                            val playerToRelease = vlcPlayer
+                            val libToRelease = libVLC
+                            vlcPlayer = null
+                            libVLC = null
+                            try {
+                                playerToRelease?.apply {
+                                    volume = 0
+                                    try { setEventListener(null) } catch (_: Exception) {}
+                                    stop()
+                                    detachViews()
+                                }
+                            } catch (_: Exception) {}
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                try {
+                                    playerToRelease?.release()
+                                    libToRelease?.release()
+                                } catch (_: Exception) {}
+                            }
+                            isReleasingPlayer = false
+                            initializePlayer()
+                        }
+                    }
+                }
+            }
             
         } catch (e: Exception) {
             Log.e("PlayerActivityVLC", "Error initializing player", e)
@@ -795,7 +853,75 @@ class PlayerActivityVLC : ComponentActivity() {
         channelId = ch.id
         currentChannelName.value = ch.name
         
-        // Release SYNCHRONOUSLY di main thread
+        // Di VLC 3.7.5+, re-attach ke SurfaceView yang sama bisa menyebabkan error 
+        // "connect: already connected (cur=1 req=2)" jika detach sebelumnya belum selesai di level BufferQueue.
+        // Solusinya: Jangan hancurkan vlcPlayer, cukup ganti Media-nya saja.
+        if (vlcPlayer != null && libVLC != null) {
+            try {
+                vlcPlayer?.stop()
+                
+                val media = Media(libVLC, Uri.parse(ch.url)).apply {
+                    if (forceSoftwareDecoder) {
+                        try {
+                            setHWDecoderEnabled(false, false)
+                        } catch (e: Exception) {
+                            Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
+                        }
+                    } else {
+                        val settings = readVideoSettings()
+                        applyHwDecoderToMedia(this, settings.acceleration)
+                    }
+                    addOption(":network-caching=1500")
+                    addOption(":live-caching=1500")
+                }
+                
+                vlcPlayer?.media = media
+                media.release()
+                
+                vlcPlayer?.play()
+                Log.d("PlayerActivityVLC", "Video playing (Media swapped)")
+                
+                // Fallback timer logic
+                if (!forceSoftwareDecoder) {
+                    hwFallbackJob?.cancel()
+                    hwFallbackJob = lifecycleScope.launch {
+                        delay(4_000L)
+                        if (!isVideoReady.value) {
+                            Log.w("PlayerActivityVLC", "HW decoder timeout (swap) — falling back to SW decoder")
+                            forceSoftwareDecoder = true
+                            // Reinisialisasi penuh karena ganti codec engine
+                            val playerToRelease = vlcPlayer
+                            val libToRelease = libVLC
+                            vlcPlayer = null
+                            libVLC = null
+                            try {
+                                playerToRelease?.apply {
+                                    volume = 0
+                                    try { setEventListener(null) } catch (_: Exception) {}
+                                    stop()
+                                    detachViews()
+                                }
+                            } catch (_: Exception) {}
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                try {
+                                    playerToRelease?.release()
+                                    libToRelease?.release()
+                                } catch (_: Exception) {}
+                            }
+                            isReleasingPlayer = false
+                            initializePlayer()
+                        }
+                    }
+                }
+                isChangingChannel = false
+                return
+            } catch (e: Exception) {
+                Log.e("PlayerActivityVLC", "Error swapping media", e)
+                // Jika gagal swap, fallback ke full reinitialize
+            }
+        }
+        
+        // Fallback: Full reinitialize (seperti sebelumnya)
         try {
             vlcPlayer?.apply {
                 volume = 0
@@ -819,7 +945,7 @@ class PlayerActivityVLC : ComponentActivity() {
         videoLayout.postDelayed({
             isChangingChannel = false
             initializePlayer()
-        }, 300)
+        }, 500) // Naikkan delay jadi 500ms agar BufferQueue sempat clear jika terpaksa re-init
     }
     
     // Direct play untuk D-pad - sama seperti playChannel, full reinit

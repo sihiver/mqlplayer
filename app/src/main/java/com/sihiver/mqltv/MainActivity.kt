@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
@@ -135,6 +138,23 @@ private val AppGlobalBackgroundBrush = Brush.verticalGradient(
         Color(0xFF060F1E)  // Varian lebih gelap untuk gradien bawah
     )
 )
+
+/**
+ * Periksa apakah perangkat memiliki koneksi internet yang aktif.
+ * Menghindari sinkronisasi channel sia-sia saat Android TV sedang offline.
+ */
+private fun isNetworkAvailable(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } else {
+        @Suppress("DEPRECATION")
+        cm.activeNetworkInfo?.isConnected == true
+    }
+}
 
 @OptIn(UnstableApi::class)
 class MainActivity : ComponentActivity() {
@@ -302,10 +322,15 @@ class MainActivity : ComponentActivity() {
             
             // Auto update channels in background — delayed slightly to let UI render first
             kotlinx.coroutines.delay(2_000)
-            try {
-                ChannelRepository.syncAllPlaylistsFromServer(this@MainActivity, forceFullFetch = true)
-            } catch (e: Exception) {
-                android.util.Log.e("MainActivity", "Auto update channels failed", e)
+            // Hanya sync jika ada koneksi internet aktif — hemat resource saat TV offline
+            if (isNetworkAvailable(this@MainActivity)) {
+                try {
+                    ChannelRepository.syncAllPlaylistsFromServer(this@MainActivity, forceFullFetch = true)
+                } catch (e: Exception) {
+                    android.util.Log.e("MainActivity", "Auto update channels failed", e)
+                }
+            } else {
+                android.util.Log.d("MainActivity", "Skipping sync: network unavailable")
             }
         }
 
