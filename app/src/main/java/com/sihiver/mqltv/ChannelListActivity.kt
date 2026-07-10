@@ -9,11 +9,16 @@ import android.view.WindowManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.ui.player.ChannelOverlayAdapter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class ChannelListActivity : ComponentActivity() {
@@ -68,28 +73,13 @@ class ChannelListActivity : ComponentActivity() {
         headerContainer = findViewById(R.id.header_container)
         viewOutsideClick = findViewById(R.id.view_outside_click)
 
-        ChannelRepository.loadChannels(this)
-        ChannelRepository.loadFavorites(this)
-
-        currentChannelId = intent.getIntExtra(EXTRA_CURRENT_CHANNEL_ID, -1)
-        selectedCategory = ChannelRepository.resolveInitialChannelListOverlayCategory(this, currentChannelId)
-        
-        allChannels = ChannelRepository.getAllChannels()
-        categoryKeys = ChannelRepository.getChannelListOverlayCategoryKeys(currentChannelId)
-        if (categoryKeys.isEmpty()) {
-            categoryKeys = listOf("all")
-        }
-
-        setupRecyclerView()
-        updateHeaderAndList()
-
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 setResult(RESULT_CANCELED)
                 finish()
             }
         })
-        
+
         viewOutsideClick.isFocusable = false
         viewOutsideClick.isFocusableInTouchMode = false
         viewOutsideClick.setOnClickListener {
@@ -116,19 +106,21 @@ class ChannelListActivity : ComponentActivity() {
             }
             false
         }
-        
-        // Initial focus
-        val initialIndex = ChannelRepository.getInitialChannelListOverlayListIndex(currentChannelId, selectedCategory)
-        if (initialIndex >= 0 && initialIndex < recyclerChannels.adapter!!.itemCount) {
-            recyclerChannels.layoutManager?.scrollToPosition(initialIndex)
-            recyclerChannels.postDelayed({
-                recyclerChannels.findViewHolderForAdapterPosition(initialIndex)?.itemView?.requestFocus()
-                    ?: recyclerChannels.requestFocus()
-            }, 100)
-        } else {
-            recyclerChannels.postDelayed({
-                recyclerChannels.requestFocus()
-            }, 100)
+
+        // Muat data disk di IO thread agar tidak blok main thread, lalu setup UI di main
+        lifecycleScope.launch(Dispatchers.IO) {
+            ChannelRepository.loadChannels(this@ChannelListActivity)
+            ChannelRepository.loadFavorites(this@ChannelListActivity)
+            withContext(Dispatchers.Main) {
+                currentChannelId = intent.getIntExtra(EXTRA_CURRENT_CHANNEL_ID, -1)
+                selectedCategory = ChannelRepository.resolveInitialChannelListOverlayCategory(this@ChannelListActivity, currentChannelId)
+                allChannels = ChannelRepository.getAllChannels()
+                categoryKeys = ChannelRepository.getChannelListOverlayCategoryKeys(currentChannelId)
+                if (categoryKeys.isEmpty()) categoryKeys = listOf("all")
+                setupRecyclerView()
+                updateHeaderAndList()
+                setInitialFocus()
+            }
         }
     }
     
@@ -160,26 +152,39 @@ class ChannelListActivity : ComponentActivity() {
         adapter.updateData(filteredChannels, selectedCategory)
     }
 
+    private fun setInitialFocus() {
+        val initialIndex = ChannelRepository.getInitialChannelListOverlayListIndex(currentChannelId, selectedCategory)
+        if (initialIndex >= 0 && initialIndex < (recyclerChannels.adapter?.itemCount ?: 0)) {
+            recyclerChannels.layoutManager?.scrollToPosition(initialIndex)
+            recyclerChannels.postDelayed({
+                recyclerChannels.findViewHolderForAdapterPosition(initialIndex)?.itemView?.requestFocus()
+                    ?: recyclerChannels.requestFocus()
+            }, 100)
+        } else {
+            recyclerChannels.postDelayed({ recyclerChannels.requestFocus() }, 100)
+        }
+    }
+
     private fun returnResult(channel: Channel) {
         if (channel.id == currentChannelId) {
             setResult(RESULT_CANCELED)
             finish()
             return
         }
-        ChannelRepository.loadChannels(this)
         val overlayKey = selectedCategory.trim()
         val tabKey = ChannelRepository.liveGridTabKeyAfterOverlayChannelPick(overlayKey, channel)
         ChannelRepository.setPendingLiveGridCategoryTab(this, tabKey)
         ChannelRepository.setLastLiveGridTabWhenOpeningPlayer(this, tabKey)
-        
-        // Jeda sangat singkat (20ms) agar efek klik ripple/seleksi tervisualisasi
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+
+        // Jeda singkat (20ms) agar efek ripple/seleksi tervisualisasi, dibatalkan otomatis jika activity destroyed
+        lifecycleScope.launch {
+            delay(20)
             setResult(
                 RESULT_OK,
                 Intent().putExtra(EXTRA_SELECTED_CHANNEL_ID, channel.id),
             )
             finish()
-        }, 20)
+        }
     }
 
 
