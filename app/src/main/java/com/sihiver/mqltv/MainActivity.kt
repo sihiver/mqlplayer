@@ -1269,7 +1269,10 @@ fun LiveChannelsScreen(
     }
 
     val livePool = remember(channels) {
-        channels.filter { !it.category.contains("radio", ignoreCase = true) }
+        channels.filter { 
+            !it.category.contains("radio", ignoreCase = true) && 
+            !it.category.contains("movie", ignoreCase = true) 
+        }
     }
 
     LiveStyleCategoryGridScreen(
