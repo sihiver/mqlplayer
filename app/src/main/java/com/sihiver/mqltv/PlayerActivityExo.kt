@@ -101,6 +101,9 @@ class PlayerActivityExo : ComponentActivity() {
     private fun startExpiryWatcher() {
         expiryWatcherJob?.cancel()
         expiryWatcherJob = lifecycleScope.launch {
+            // Initial delay: beri waktu sync background selesai sebelum cek expiry pertama kali.
+            // onCreate sudah melakukan isExpiredNow() check sinkron, watcher ini hanya periodik.
+            delay(60_000.milliseconds)
             while (true) {
                 if (!AuthRepository.isLoggedIn(this@PlayerActivityExo)) {
                     startActivity(
@@ -812,11 +815,24 @@ class PlayerActivityExo : ComponentActivity() {
                                     .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 403 }
 
                                 if (hasHttp403) {
-                                    startActivity(
-                                        Intent(this@PlayerActivityExo, ExpiredActivity::class.java)
-                                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                    finish()
+                                    // Verify with real API before kicking to expired screen.
+                                    // HTTP 403 from CDN/stream can be geo-block or rate-limit, not necessarily subscription expired.
+                                    lifecycleScope.launch {
+                                        val reallyExpired = try {
+                                            AuthRepository.probeExpiredFromLoginIfNeeded(
+                                                this@PlayerActivityExo, minIntervalMs = 0L
+                                            )
+                                        } catch (_: Exception) { false }
+                                        if (reallyExpired) {
+                                            startActivity(
+                                                Intent(this@PlayerActivityExo, ExpiredActivity::class.java)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                            finish()
+                                        } else {
+                                            Log.w("PlayerActivityExo", "HTTP 403 from stream but API says NOT expired. Ignoring.")
+                                        }
+                                    }
                                     return
                                 }
                             }

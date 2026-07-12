@@ -860,7 +860,7 @@ object ChannelRepository {
                     return@withContext
                 }
 
-                if (status == 401 || status == 403 || status == 404) {
+                if (status == 401 || status == 403) {
                     Log.w(
                         "ChannelRepository",
                         "Playlist refresh got HTTP $status (expired/invalid)."
@@ -871,6 +871,10 @@ object ChannelRepository {
                         Log.w("ChannelRepository", "Account playlist failed (HTTP $status). Marking expired.")
                         AuthRepository.markExpiredServer(context)
                     }
+                    return@withContext
+                }
+                if (status == 404) {
+                    Log.w("ChannelRepository", "Playlist not found (HTTP 404). NOT marking expired.")
                     return@withContext
                 }
                 if (status !in 200..299) {

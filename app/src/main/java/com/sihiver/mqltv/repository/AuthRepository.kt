@@ -254,13 +254,18 @@ object AuthRepository {
                     return@withContext false
                 }
 
-                if (status == 401 || status == 403 || status == 404) {
+                if (status == 401 || status == 403) {
                     android.util.Log.w(
                         "AuthRepository",
                         "Probe playlist got HTTP $status. Marking session expired. url='$playlistUrl'"
                     )
                     markExpiredServer(context)
                     return@withContext true
+                }
+
+                if (status == 404) {
+                    android.util.Log.d("AuthRepository", "Probe playlist HTTP 404 — NOT marking expired. url='$playlistUrl'")
+                    return@withContext false
                 }
 
                 android.util.Log.d("AuthRepository", "Probe playlist HTTP $status")

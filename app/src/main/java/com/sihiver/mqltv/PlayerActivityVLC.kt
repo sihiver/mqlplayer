@@ -101,6 +101,9 @@ class PlayerActivityVLC : ComponentActivity() {
     private fun startExpiryWatcher() {
         expiryWatcherJob?.cancel()
         expiryWatcherJob = lifecycleScope.launch {
+            // Initial delay: beri waktu sync background selesai sebelum cek expiry pertama kali.
+            // onCreate sudah melakukan isExpiredNow() check sinkron, watcher ini hanya periodik.
+            delay(60_000.milliseconds)
             while (true) {
                 if (!AuthRepository.isLoggedIn(this@PlayerActivityVLC)) {
                     startActivity(
