@@ -109,6 +109,25 @@ class PlayerActivityNative : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
+        // Hide system UI (StatusBar & NavigationBar) for immersive experience
+        try {
+            val isTvDevice = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (isTvDevice) {
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            } else {
+                // On mobile, keep navigation bar visible so BACK works.
+                android.view.View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("PlayerActivityNative", "Failed to hide system UI: ${e.message}")
+        }
+
         requestedOrientation = resolvePlayerRequestedOrientation(this)
 
         if (!AuthRepository.isLoggedIn(this)) {
