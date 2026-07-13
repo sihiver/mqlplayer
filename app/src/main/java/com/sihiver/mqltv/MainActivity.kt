@@ -2403,7 +2403,7 @@ private fun setupSettingsUi(
 
     // Acceleration
     setItem(R.id.setting_acceleration, "Akselerasi Video", R.id.tab_settings_video) {
-        val options = arrayOf("HW (Hardware)", "SW (Software)")
+        val options = arrayOf("HW (Hardware)", "HW+ (Tunneling)", "SW (Software)")
         val current = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
         val checkedItem = options.indexOf(current).takeIf { it >= 0 } ?: 0
         android.app.AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)

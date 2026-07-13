@@ -657,7 +657,7 @@ class PlayerActivityExo : ComponentActivity() {
                 // - SW: FFmpeg diprioritaskan (best-effort software decode).
                 val extensionMode = when (accelerationSetting) {
                     "SW (Software)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                    "HW (Hardware)", "HW+ (Hardware+)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                    "HW (Hardware)", "HW+ (Hardware+)", "HW+ (Tunneling)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                     else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 }
                 setExtensionRendererMode(extensionMode)
@@ -692,11 +692,12 @@ class PlayerActivityExo : ComponentActivity() {
                 .setPrioritizeTimeOverSizeThresholds(true) // live: utamakan durasi, bukan ukuran
                 .build()
 
-            // TrackSelector dengan tunneling (hardware decode tunnel) untuk perangkat yang support
+            // TrackSelector dengan tunneling (hardware decode tunnel) hanya jika mode HW+ (Tunneling) dipilih
+            val isTunnelingEnabled = accelerationSetting == "HW+ (Tunneling)" || accelerationSetting == "HW+ (Hardware+)"
             val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this).apply {
                 setParameters(
                     buildUponParameters()
-                        .setTunnelingEnabled(true)
+                        .setTunnelingEnabled(isTunnelingEnabled)
                         .build()
                 )
             }
