@@ -2,39 +2,75 @@ package com.sihiver.mqltv
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
 import com.sihiver.mqltv.ui.theme.MQLTVTheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.core.net.toUri
 
 @OptIn(UnstableApi::class)
 class PlayerActivityNative : ComponentActivity() {
 
+    private companion object {
+        private const val NUMERIC_INPUT_COMMIT_MS = 1_200L
+    }
+
     private var videoView: VideoView? = null
     private var fallbackStarted = false
     private lateinit var presenceManager: PresenceManager
+
+    private var channelId: Int = -1
+    private val currentChannelIndex = mutableIntStateOf(0)
+    private val numericInputDisplay = mutableStateOf("")
+    private val uiHandler = Handler(Looper.getMainLooper())
+
+    private val numericChannelInput = StringBuilder()
+    private var numericCommitRunnable: Runnable? = null
+
+    private lateinit var channelListLauncher: ActivityResultLauncher<Intent>
 
     private fun startFallbackPlayer(channelId: Int) {
         if (fallbackStarted) return
@@ -60,6 +96,13 @@ class PlayerActivityNative : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
+        val baseCallback = window.callback
+        window.callback = object : Window.Callback by baseCallback {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                return if (handlePlayerKeyEvent(event)) true else baseCallback.dispatchKeyEvent(event)
+            }
+        }
+
         // Initialize presence manager
         presenceManager = PresenceManager(this)
 
@@ -80,11 +123,24 @@ class PlayerActivityNative : ComponentActivity() {
             return
         }
 
-        val channelId = intent.getIntExtra("CHANNEL_ID", -1)
+        channelId = intent.getIntExtra("CHANNEL_ID", -1)
         if (channelId < 0) {
             Toast.makeText(this, "Channel ID tidak valid", Toast.LENGTH_SHORT).show()
             finish()
             return
+        }
+
+        channelListLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK && result.data != null) {
+                val selectedId = result.data?.getIntExtra(ChannelListActivity.EXTRA_SELECTED_CHANNEL_ID, -1) ?: -1
+                if (selectedId > 0 && selectedId != channelId) {
+                    ChannelRepository.loadChannels(this)
+                    val channel = ChannelRepository.getChannelById(selectedId)
+                    if (channel != null) {
+                        playChannelDirect(channel)
+                    }
+                }
+            }
         }
 
         lifecycleScope.launch {
@@ -108,6 +164,10 @@ class PlayerActivityNative : ComponentActivity() {
                 finish()
                 return@launch
             }
+
+            currentChannelIndex.intValue = ChannelRepository.getChannelsOrderedForActiveLiveTab(this@PlayerActivityNative, channelId)
+                .indexOfFirst { it.id == channelId }
+                .coerceAtLeast(0)
             
             // Send online presence
             presenceManager.sendOnlinePresence(resolvedChannel.name, resolvedChannel.url)
@@ -148,6 +208,9 @@ class PlayerActivityNative : ComponentActivity() {
                         factory = { context ->
                             VideoView(context).also { vv ->
                                 videoView = vv
+                                vv.setOnClickListener {
+                                    openChannelList()
+                                }
                                 vv.post {
                                     runCatching {
                                         vv.setVideoURI(streamUrl.toUri())
@@ -192,11 +255,204 @@ class PlayerActivityNative : ComponentActivity() {
                     if (isBuffering.value) {
                         CircularProgressIndicator()
                     }
+
+                    TopRightChannelOverlay()
                 }
+            }
             }
         }
     }
-}
+
+    private fun openChannelList() {
+        if (!::channelListLauncher.isInitialized) return
+        channelListLauncher.launch(ChannelListActivity.createIntent(this, channelId))
+    }
+
+    private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val digit = digitFromKeyCode(keyCode)
+            if (digit != null) {
+                onNumericDigitPressed(digit)
+                return true
+            }
+        }
+
+        // Consume both DOWN and UP for OK/ENTER/MENU so we don't double-trigger.
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    // If user is typing a number, confirm it instead of opening list.
+                    if (numericChannelInput.isNotEmpty()) {
+                        commitNumericChannelSelection()
+                    } else {
+                        openChannelList()
+                    }
+                }
+                return true
+            }
+        }
+
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                switchToNextChannel(previous = true)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                switchToNextChannel(previous = false)
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun switchToNextChannel(previous: Boolean) {
+        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
+        if (channels.isEmpty()) return
+        
+        var currentIndex = channels.indexOfFirst { it.id == channelId }
+        var activeChannels = channels
+        if (currentIndex == -1) {
+            activeChannels = ChannelRepository.sortLiveChannelsLocalSportsFirst(ChannelRepository.getAllChannels())
+            currentIndex = activeChannels.indexOfFirst { it.id == channelId }
+        }
+        if (currentIndex == -1) return
+        
+        val newIndex = if (previous) {
+            if (currentIndex > 0) currentIndex - 1 else activeChannels.size - 1
+        } else {
+            if (currentIndex < activeChannels.size - 1) currentIndex + 1 else 0
+        }
+        
+        playChannelDirect(activeChannels[newIndex])
+    }
+
+    private fun playChannelDirect(channel: Channel) {
+        val intent = Intent(this, PlayerActivityNative::class.java).apply {
+            putExtra("CHANNEL_ID", channel.id)
+        }
+        setIntent(intent)
+        recreate()
+    }
+
+    private fun digitFromKeyCode(keyCode: Int): Int? {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_0 -> 0
+            KeyEvent.KEYCODE_1 -> 1
+            KeyEvent.KEYCODE_2 -> 2
+            KeyEvent.KEYCODE_3 -> 3
+            KeyEvent.KEYCODE_4 -> 4
+            KeyEvent.KEYCODE_5 -> 5
+            KeyEvent.KEYCODE_6 -> 6
+            KeyEvent.KEYCODE_7 -> 7
+            KeyEvent.KEYCODE_8 -> 8
+            KeyEvent.KEYCODE_9 -> 9
+            KeyEvent.KEYCODE_NUMPAD_0 -> 0
+            KeyEvent.KEYCODE_NUMPAD_1 -> 1
+            KeyEvent.KEYCODE_NUMPAD_2 -> 2
+            KeyEvent.KEYCODE_NUMPAD_3 -> 3
+            KeyEvent.KEYCODE_NUMPAD_4 -> 4
+            KeyEvent.KEYCODE_NUMPAD_5 -> 5
+            KeyEvent.KEYCODE_NUMPAD_6 -> 6
+            KeyEvent.KEYCODE_NUMPAD_7 -> 7
+            KeyEvent.KEYCODE_NUMPAD_8 -> 8
+            KeyEvent.KEYCODE_NUMPAD_9 -> 9
+            else -> null
+        }
+    }
+
+    private fun onNumericDigitPressed(digit: Int) {
+        if (numericChannelInput.length >= 4) numericChannelInput.setLength(0)
+        if (numericChannelInput.isEmpty() && digit == 0) return
+
+        numericChannelInput.append(digit)
+        val typed = numericChannelInput.toString().toIntOrNull() ?: return
+
+        // Show typed number
+        numericInputDisplay.value = typed.toString()
+
+        numericCommitRunnable?.let(uiHandler::removeCallbacks)
+        numericCommitRunnable = Runnable {
+            commitNumericChannelSelection()
+        }
+        uiHandler.postDelayed(numericCommitRunnable!!, NUMERIC_INPUT_COMMIT_MS)
+    }
+
+    private fun commitNumericChannelSelection() {
+        val typed = numericChannelInput.toString().toIntOrNull()
+        numericChannelInput.setLength(0)
+        numericInputDisplay.value = ""
+        numericCommitRunnable?.let(uiHandler::removeCallbacks)
+        numericCommitRunnable = null
+
+        if (typed == null || typed <= 0) return
+
+        ChannelRepository.loadChannels(this)
+        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
+        val index = typed - 1
+        if (index !in channels.indices) {
+            Toast.makeText(this, "Channel $typed tidak ada", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val target = channels[index]
+        if (target.id == channelId) return
+        playChannelDirect(target)
+    }
+
+    @Composable
+    private fun TopRightChannelOverlay() {
+        val typedDisplay = numericInputDisplay.value
+        val idx = currentChannelIndex.intValue
+        
+        var showChannelNumber by remember { mutableStateOf(false) }
+        
+        LaunchedEffect(idx) {
+            showChannelNumber = true
+            delay(4000)
+            showChannelNumber = false
+        }
+        
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.TopEnd
+        ) {
+            if (typedDisplay.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = typedDisplay,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        fontSize = 24.sp
+                    )
+                }
+            } else if (showChannelNumber && idx >= 0) {
+                Text(
+                    text = (idx + 1).toString(),
+                    color = Color.White,
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -215,6 +471,8 @@ class PlayerActivityNative : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        numericCommitRunnable?.let(uiHandler::removeCallbacks)
+        numericCommitRunnable = null
         if (::presenceManager.isInitialized) {
             presenceManager.dispose()
         }
