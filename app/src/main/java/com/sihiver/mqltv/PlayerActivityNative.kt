@@ -58,7 +58,7 @@ class PlayerActivityNative : ComponentActivity() {
         private const val NUMERIC_INPUT_COMMIT_MS = 1_200L
     }
 
-    private var videoView: VideoView? = null
+    private var videoView: ResizableVideoView? = null
     private var fallbackStarted = false
     private lateinit var presenceManager: PresenceManager
 
@@ -222,11 +222,15 @@ class PlayerActivityNative : ComponentActivity() {
                         .background(Color.Black),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val prefs = remember { getSharedPreferences("video_settings", MODE_PRIVATE) }
+                    val aspectSetting = remember { prefs.getString("aspect_ratio", "Fit") ?: "Fit" }
+
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { context ->
-                            VideoView(context).also { vv ->
+                            ResizableVideoView(context).also { vv ->
                                 videoView = vv
+                                vv.resizeMode = aspectSetting
                                 vv.setOnClickListener {
                                     openChannelList()
                                 }
@@ -245,6 +249,7 @@ class PlayerActivityNative : ComponentActivity() {
                                 vv.setOnPreparedListener { mp ->
                                     isBuffering.value = false
                                     mp.isLooping = false
+                                    vv.setVideoSize(mp.videoWidth, mp.videoHeight)
                                     if (!vv.isPlaying) {
                                         vv.start()
                                     }
@@ -496,5 +501,76 @@ class PlayerActivityNative : ComponentActivity() {
             presenceManager.dispose()
         }
         super.onDestroy()
+    }
+}
+
+class ResizableVideoView(context: android.content.Context) : android.widget.VideoView(context) {
+    var resizeMode: String = "Fit" // "Fit", "Fill", "Zoom", "16:9", "4:3"
+    private var videoWidth: Int = 0
+    private var videoHeight: Int = 0
+
+    fun setVideoSize(width: Int, height: Int) {
+        videoWidth = width
+        videoHeight = height
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = getDefaultSize(videoWidth, widthMeasureSpec)
+        val height = getDefaultSize(videoHeight, heightMeasureSpec)
+        
+        if (videoWidth > 0 && videoHeight > 0) {
+            val widthSpecSize = MeasureSpec.getSize(widthMeasureSpec)
+            val heightSpecSize = MeasureSpec.getSize(heightMeasureSpec)
+
+            var viewWidth = widthSpecSize
+            var viewHeight = heightSpecSize
+
+            when (resizeMode) {
+                "Fill" -> {
+                    setMeasuredDimension(viewWidth, viewHeight)
+                    return
+                }
+                "Zoom" -> {
+                    val viewAspect = viewWidth.toFloat() / viewHeight
+                    val videoAspect = videoWidth.toFloat() / videoHeight
+                    if (videoAspect > viewAspect) {
+                        viewWidth = (viewHeight * videoAspect).toInt()
+                    } else {
+                        viewHeight = (viewWidth / videoAspect).toInt()
+                    }
+                    setMeasuredDimension(viewWidth, viewHeight)
+                    return
+                }
+                "16:9" -> {
+                    val targetAspect = 16f / 9f
+                    val viewAspect = viewWidth.toFloat() / viewHeight
+                    if (targetAspect > viewAspect) {
+                        viewHeight = (viewWidth / targetAspect).toInt()
+                    } else {
+                        viewWidth = (viewHeight * targetAspect).toInt()
+                    }
+                    setMeasuredDimension(viewWidth, viewHeight)
+                    return
+                }
+                "4:3" -> {
+                    val targetAspect = 4f / 3f
+                    val viewAspect = viewWidth.toFloat() / viewHeight
+                    if (targetAspect > viewAspect) {
+                        viewHeight = (viewWidth / targetAspect).toInt()
+                    } else {
+                        viewWidth = (viewHeight * targetAspect).toInt()
+                    }
+                    setMeasuredDimension(viewWidth, viewHeight)
+                    return
+                }
+                else -> {
+                    // Fit (default aspect-ratio preserving behavior)
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    return
+                }
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }

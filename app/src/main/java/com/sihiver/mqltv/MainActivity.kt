@@ -304,6 +304,17 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        val isTvDevice = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+        if (isTvDevice) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+
         // Bersihkan flag expired stale yang mungkin tersimpan dari probe sebelumnya yang salah.
         // Status akurat akan di-probe ulang oleh ExpiryWatcher setelah 60 detik.
         AuthRepository.markNotExpiredServer(this)
