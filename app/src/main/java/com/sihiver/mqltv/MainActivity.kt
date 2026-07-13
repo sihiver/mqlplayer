@@ -2042,6 +2042,7 @@ private fun LiveChannelGridCard(
                             .data(channel.logo)
                             .crossfade(true)
                             .allowHardware(!isTv)
+                            .size(200) // Decode sesuai ukuran grid cell, bukan resolusi asli — hemat memori
                             .build(),
                         contentDescription = channel.name,
                         modifier = Modifier
