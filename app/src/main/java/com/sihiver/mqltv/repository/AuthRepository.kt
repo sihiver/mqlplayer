@@ -39,6 +39,7 @@ object AuthRepository {
 
     private const val KEY_PASSWORD = "password"
     private const val KEY_LAST_LOGIN_PROBE_AT = "last_login_probe_at"
+    private const val KEY_LAST_PLAYLIST_SYNCED_AT = "last_playlist_synced_at"
 
     private fun securePrefs(context: Context) = EncryptedSharedPreferences.create(
         context,
@@ -621,6 +622,13 @@ object AuthRepository {
      */
     suspend fun syncPlaylistUrlFromLoginApi(context: Context): Boolean = withContext(Dispatchers.IO) {
         if (!isLoggedIn(context)) return@withContext false
+        val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+        val lastSynced = prefs.getLong(KEY_LAST_PLAYLIST_SYNCED_AT, 0L)
+        if (System.currentTimeMillis() - lastSynced < 10 * 60 * 1000L) {
+            android.util.Log.d("AuthRepository", "syncPlaylistUrlFromLoginApi skipped (recently synced)")
+            return@withContext true
+        }
+
         val username = getUsername(context).trim()
         val password = getPassword(context).trim()
         if (username.isBlank() || password.isBlank()) {
@@ -636,8 +644,8 @@ object AuthRepository {
             val url = URL("$baseUrl/api/auth/login")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 15000
+                connectTimeout = 8000
+                readTimeout = 8000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
@@ -794,6 +802,7 @@ object AuthRepository {
             putLong(KEY_EXPIRES_AT_MILLIS, normalizedMillis)
             putBoolean(KEY_IS_EXPIRED_SERVER, isExpiredServer)
             putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+            putLong(KEY_LAST_PLAYLIST_SYNCED_AT, System.currentTimeMillis())
         }
     }
 
@@ -813,6 +822,7 @@ object AuthRepository {
             remove(KEY_IS_EXPIRED_SERVER)
             remove(KEY_LAST_STATUS_CHECKED_AT)
             remove(KEY_LAST_LOGIN_PROBE_AT)
+            remove(KEY_LAST_PLAYLIST_SYNCED_AT)
         }
     }
 
