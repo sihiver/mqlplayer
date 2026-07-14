@@ -1075,21 +1075,11 @@ class PlayerActivityVLC : ComponentActivity() {
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(64.dp),
-                        color = Color.White,
-                        strokeWidth = 4.dp
-                    )
-                    Spacer(modifier = Modifier.padding(8.dp))
-                    Text(
-                        text = if (bufferingPercent.value > 0) "Buffering ${bufferingPercent.value.toInt()}%" else "Loading...",
-                        color = Color.White,
-                        fontSize = 14.sp
-                    )
-                }
+                CircularProgressIndicator(
+                    modifier = Modifier.size(64.dp),
+                    color = Color.White,
+                    strokeWidth = 4.dp
+                )
             }
         }
 
