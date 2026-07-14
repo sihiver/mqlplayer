@@ -76,7 +76,7 @@ object AuthRepository {
         return normalizeServerBaseUrl(preferred)
     }
 
-    private fun isLikelyLocalDevUrl(rawInput: String): Boolean {
+    fun isLikelyLocalDevUrl(rawInput: String): Boolean {
         val trimmed = rawInput.trim()
         if (trimmed.isBlank()) return false
 
@@ -307,13 +307,14 @@ object AuthRepository {
         val serverBaseUrl = getServerBaseUrl(context).trim().ifBlank { return null }.removeSuffix("/")
 
         return withContext(Dispatchers.IO) {
-            fun runProbe(baseUrl: String): Boolean? {
+            fun runProbe(baseUrl: String, redirectCount: Int = 0): Boolean? {
+                if (redirectCount > 3) return null
                 val url = URL("$baseUrl/api/auth/me")
                 val connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 8000
                     readTimeout = 8000
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
                     setRequestProperty("Accept", "application/json")
                     setRequestProperty("Authorization", "Bearer ${appKey.trim()}")
                 }
@@ -322,6 +323,24 @@ object AuthRepository {
                     connection.responseCode
                 } catch (_: Exception) {
                     -1
+                }
+
+                if (status == 301 || status == 302 || status == 307 || status == 308) {
+                    val redirectUrl = connection.getHeaderField("Location")
+                    if (!redirectUrl.isNullOrBlank()) {
+                        val newBaseUrl = try {
+                            val parsedUrl = java.net.URL(redirectUrl)
+                            val portStr = if (parsedUrl.port != -1) ":${parsedUrl.port}" else ""
+                            "${parsedUrl.protocol}://${parsedUrl.host}$portStr"
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        if (newBaseUrl.isNotBlank() && newBaseUrl != baseUrl) {
+                            context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                                .edit { putString(KEY_SERVER_BASE_URL, newBaseUrl) }
+                            return runProbe(newBaseUrl, redirectCount + 1)
+                        }
+                    }
                 }
 
                 val body = try {
@@ -376,8 +395,10 @@ object AuthRepository {
                     val httpBaseUrl = "http://" + serverBaseUrl.removePrefix("https://")
                     try {
                         val result = runProbe(httpBaseUrl)
-                        context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                            .edit { putString(KEY_SERVER_BASE_URL, httpBaseUrl) }
+                        if (isLikelyLocalDevUrl(serverBaseUrl)) {
+                            context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                                .edit { putString(KEY_SERVER_BASE_URL, httpBaseUrl) }
+                        }
                         result
                     } catch (_: Exception) {
                         android.util.Log.w("AuthRepository", "Status probe failed: ${e.message}")
@@ -396,7 +417,8 @@ object AuthRepository {
         val username = getUsername(context).trim().ifBlank { return@withContext false }
         val password = getPassword(context).trim().ifBlank { return@withContext false }
 
-        fun runLogin(baseUrl: String): Boolean {
+        fun runLogin(baseUrl: String, redirectCount: Int = 0): Boolean {
+            if (redirectCount > 3) return false
             val url = URL("$baseUrl/api/auth/login")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -417,6 +439,24 @@ object AuthRepository {
             }
 
             val status = try { connection.responseCode } catch (_: Exception) { -1 }
+
+            if (status == 301 || status == 302 || status == 307 || status == 308) {
+                val redirectUrl = connection.getHeaderField("Location")
+                if (!redirectUrl.isNullOrBlank()) {
+                    val newBaseUrl = try {
+                        val parsedUrl = java.net.URL(redirectUrl)
+                        val portStr = if (parsedUrl.port != -1) ":${parsedUrl.port}" else ""
+                        "${parsedUrl.protocol}://${parsedUrl.host}$portStr"
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    if (newBaseUrl.isNotBlank() && newBaseUrl != baseUrl) {
+                        context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                            .edit { putString(KEY_SERVER_BASE_URL, newBaseUrl) }
+                        return runLogin(newBaseUrl, redirectCount + 1)
+                    }
+                }
+            }
             val body = try {
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 stream?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -469,8 +509,10 @@ object AuthRepository {
                 val httpBaseUrl = "http://" + serverBaseUrl.removePrefix("https://")
                 try {
                     val result = runLogin(httpBaseUrl)
-                    context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                        .edit { putString(KEY_SERVER_BASE_URL, httpBaseUrl) }
+                    if (isLikelyLocalDevUrl(serverBaseUrl)) {
+                        context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                            .edit { putString(KEY_SERVER_BASE_URL, httpBaseUrl) }
+                    }
                     result
                 } catch (_: Exception) {
                     android.util.Log.w("AuthRepository", "Public login probe failed: ${e.message}")
@@ -589,7 +631,8 @@ object AuthRepository {
             return@withContext false
         }
 
-        fun doLogin(baseUrl: String): Pair<Int, JSONObject> {
+        fun doLogin(baseUrl: String, redirectCount: Int = 0): Pair<Int, JSONObject> {
+            if (redirectCount > 3) return 301 to JSONObject().put("error", "Terlalu banyak redirect")
             val url = URL("$baseUrl/api/auth/login")
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -607,6 +650,25 @@ object AuthRepository {
                 os.write(payload.toByteArray(Charsets.UTF_8))
             }
             val status = connection.responseCode
+
+            if (status == 301 || status == 302 || status == 307 || status == 308) {
+                val redirectUrl = connection.getHeaderField("Location")
+                if (!redirectUrl.isNullOrBlank()) {
+                    val newBaseUrl = try {
+                        val parsedUrl = java.net.URL(redirectUrl)
+                        val portStr = if (parsedUrl.port != -1) ":${parsedUrl.port}" else ""
+                        "${parsedUrl.protocol}://${parsedUrl.host}$portStr"
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    if (newBaseUrl.isNotBlank() && newBaseUrl != baseUrl) {
+                        context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                            .edit { putString(KEY_SERVER_BASE_URL, newBaseUrl) }
+                        return doLogin(newBaseUrl, redirectCount + 1)
+                    }
+                }
+            }
+
             val body = try {
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 BufferedReader(InputStreamReader(stream)).use { it.readText() }
@@ -629,8 +691,10 @@ object AuthRepository {
         } catch (e: Exception) {
             if (usedBase.startsWith("https://")) {
                 val httpBase = "http://" + usedBase.removePrefix("https://")
-                context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
-                    .edit { putString(KEY_SERVER_BASE_URL, httpBase) }
+                if (isLikelyLocalDevUrl(usedBase)) {
+                    context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                        .edit { putString(KEY_SERVER_BASE_URL, httpBase) }
+                }
                 usedBase = httpBase
                 try {
                     doLogin(usedBase)

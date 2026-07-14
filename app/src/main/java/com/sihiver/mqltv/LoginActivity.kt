@@ -579,7 +579,8 @@ class LoginActivity : ComponentActivity() {
         if (password.isBlank()) return LoginResult.Error("Password wajib diisi")
 
         return withContext(Dispatchers.IO) {
-            fun doLogin(baseUrl: String): Pair<Int, JSONObject> {
+            fun doLogin(baseUrl: String, redirectCount: Int = 0): Pair<Int, JSONObject> {
+                if (redirectCount > 3) return 301 to JSONObject().put("error", "Terlalu banyak redirect")
                 val url = URL("$baseUrl/api/auth/login")
                 val connection = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -600,6 +601,25 @@ class LoginActivity : ComponentActivity() {
                 }
 
                 val status = connection.responseCode
+
+                if (status == 301 || status == 302 || status == 307 || status == 308) {
+                    val redirectUrl = connection.getHeaderField("Location")
+                    if (!redirectUrl.isNullOrBlank()) {
+                        val newBaseUrl = try {
+                            val parsedUrl = java.net.URL(redirectUrl)
+                            val portStr = if (parsedUrl.port != -1) ":${parsedUrl.port}" else ""
+                            "${parsedUrl.protocol}://${parsedUrl.host}$portStr"
+                        } catch (_: Exception) {
+                            ""
+                        }
+                        if (newBaseUrl.isNotBlank() && newBaseUrl != baseUrl) {
+                            this@LoginActivity.getSharedPreferences("auth_prefs", android.content.Context.MODE_PRIVATE)
+                                .edit().putString("server_base_url", newBaseUrl).apply()
+                            return doLogin(newBaseUrl, redirectCount + 1)
+                        }
+                    }
+                }
+
                 val body = try {
                     val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                     BufferedReader(InputStreamReader(stream)).use { it.readText() }
@@ -620,9 +640,9 @@ class LoginActivity : ComponentActivity() {
             val (status, json) = try {
                 doLogin(usedBaseUrl)
             } catch (e: Exception) {
-                // If user entered a host without scheme, try http:// as fallback.
-                if (!hadScheme) {
-                    val host = inputTrimmed.ifBlank { "tv.mqlspot.my.id" }.removeSuffix("/")
+                // If user entered a host without scheme, try http:// as fallback ONLY if it is a local dev URL.
+                val host = inputTrimmed.ifBlank { "tv.mqlspot.my.id" }.removeSuffix("/")
+                if (!hadScheme && AuthRepository.isLikelyLocalDevUrl(host)) {
                     val httpBase = AuthRepository.normalizeServerBaseUrl("http://$host")
                     usedBaseUrl = httpBase
                     try {
