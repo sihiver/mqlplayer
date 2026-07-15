@@ -571,7 +571,7 @@ class MainActivity : ComponentActivity() {
                     val headerFavoritesFocusRequester = remember { FocusRequester() }
                     val liveGridEntryFocusRequester = remember { FocusRequester() }
                     val sidebarWidth by animateDpAsState(
-                        targetValue = if (sidebarExpanded) 220.dp else 56.dp,
+                        targetValue = if (sidebarExpanded) 160.dp else 56.dp,
                         animationSpec = tween(
                             durationMillis = 250,
                             easing = FastOutSlowInEasing
