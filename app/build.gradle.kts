@@ -24,8 +24,8 @@ android {
         applicationId = "com.sihiver.mqltv"
         minSdk = 23
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.0.15"
+        versionCode = 13
+        versionName = "1.0.16"
 
     }
 
