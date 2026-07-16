@@ -30,13 +30,14 @@ class ChannelOverlayAdapter(
     }
 
     override fun onBindViewHolder(holder: ChannelViewHolder, position: Int) {
-        holder.bind(channels[position])
+        holder.bind(channels[position], position)
     }
 
     override fun getItemCount(): Int = channels.size
 
     inner class ChannelViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val ivLogo: ImageView = itemView.findViewById(R.id.iv_channel_logo)
+        private val tvNumber: TextView = itemView.findViewById(R.id.tv_channel_number)
         private val tvName: TextView = itemView.findViewById(R.id.tv_channel_name)
         private val tvCategory: TextView = itemView.findViewById(R.id.tv_channel_category)
         private val ivFavorite: ImageView = itemView.findViewById(R.id.iv_favorite)
@@ -94,7 +95,8 @@ class ChannelOverlayAdapter(
             }
         }
 
-        fun bind(channel: Channel) {
+        fun bind(channel: Channel, position: Int) {
+            tvNumber.text = "${position + 1}."
             tvName.text = channel.name
             
             if (channel.category.isNotEmpty() && selectedCategory == "all") {
@@ -120,9 +122,11 @@ class ChannelOverlayAdapter(
             
             if (isCurrent) {
                 tvName.setTextColor(android.graphics.Color.parseColor("#E50914"))
+                tvNumber.setTextColor(android.graphics.Color.parseColor("#E50914"))
                 tvPlayingIndicator.setTextColor(android.graphics.Color.parseColor("#E50914"))
             } else {
                 tvName.setTextColor(android.graphics.Color.parseColor("#FFFFFF"))
+                tvNumber.setTextColor(android.graphics.Color.parseColor("#888888"))
             }
         }
     }

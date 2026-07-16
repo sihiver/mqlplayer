@@ -10,6 +10,16 @@
     android:orientation="horizontal"
     android:padding="8dp">
 
+    <!-- Channel Sequence Number -->
+    <TextView
+        android:id="@+id/tv_channel_number"
+        android:layout_width="36dp"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="#888888"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
     <!-- Image logo placeholder -->
     <ImageView
         android:id="@+id/iv_channel_logo"
