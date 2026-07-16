@@ -49,6 +49,49 @@ class ChannelOverlayAdapter(
                     onItemClicked(channels[pos])
                 }
             }
+
+            itemView.setOnKeyListener { _, keyCode, event ->
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                    val position = bindingAdapterPosition
+                    if (position != RecyclerView.NO_POSITION) {
+                        when (keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                val targetPos = position - 1
+                                if (targetPos >= 0) {
+                                    val rv = itemView.parent as? RecyclerView
+                                    if (rv != null) {
+                                        val targetView = rv.layoutManager?.findViewByPosition(targetPos)
+                                        if (targetView != null) {
+                                            targetView.requestFocus()
+                                        } else {
+                                            rv.scrollToPosition(targetPos)
+                                            rv.post { rv.layoutManager?.findViewByPosition(targetPos)?.requestFocus() }
+                                        }
+                                        return@setOnKeyListener true
+                                    }
+                                }
+                            }
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                val targetPos = position + 1
+                                if (targetPos < itemCount) {
+                                    val rv = itemView.parent as? RecyclerView
+                                    if (rv != null) {
+                                        val targetView = rv.layoutManager?.findViewByPosition(targetPos)
+                                        if (targetView != null) {
+                                            targetView.requestFocus()
+                                        } else {
+                                            rv.scrollToPosition(targetPos)
+                                            rv.post { rv.layoutManager?.findViewByPosition(targetPos)?.requestFocus() }
+                                        }
+                                        return@setOnKeyListener true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                false
+            }
         }
 
         fun bind(channel: Channel) {
