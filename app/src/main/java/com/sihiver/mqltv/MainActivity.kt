@@ -570,6 +570,31 @@ class MainActivity : ComponentActivity() {
                     val headerRefreshFocusRequester = remember { FocusRequester() }
                     val headerFavoritesFocusRequester = remember { FocusRequester() }
                     val liveGridEntryFocusRequester = remember { FocusRequester() }
+                    val profileFocusRequester = remember { FocusRequester() }
+                    val settingsFocusRequester = remember { FocusRequester() }
+                    val addChannelFocusRequester = remember { FocusRequester() }
+
+                    LaunchedEffect(selectedTab) {
+                        when (selectedTab) {
+                            0, 1, 2 -> {
+                                delay(100)
+                                runCatching { liveGridEntryFocusRequester.requestFocus() }
+                            }
+                            -1 -> {
+                                delay(100)
+                                runCatching { addChannelFocusRequester.requestFocus() }
+                            }
+                            3 -> {
+                                delay(100)
+                                runCatching { profileFocusRequester.requestFocus() }
+                            }
+                            4 -> {
+                                delay(100)
+                                runCatching { settingsFocusRequester.requestFocus() }
+                            }
+                        }
+                    }
+
                     val sidebarWidth by animateDpAsState(
                         targetValue = if (sidebarExpanded) 160.dp else 56.dp,
                         animationSpec = tween(
@@ -670,12 +695,16 @@ class MainActivity : ComponentActivity() {
                                     headerFavoritesFocusRequester = headerFavoritesFocusRequester,
                                     gridEntryFocusRequester = liveGridEntryFocusRequester,
                                 )
-                                -1 -> AddChannelScreenXML(onChannelAdded = { selectedTab = 0 })
+                                -1 -> AddChannelScreenXML(
+                                    onChannelAdded = { selectedTab = 0 },
+                                    modifier = Modifier.focusRequester(addChannelFocusRequester)
+                                )
                                 3 -> ProfileScreen(
                                     onLogout = performLogout,
+                                    focusRequester = profileFocusRequester
                                 )
                                 4 -> AndroidView(
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().focusRequester(settingsFocusRequester),
                                     factory = { context ->
                                         val view = android.view.LayoutInflater.from(context)
                                             .inflate(R.layout.layout_tv_settings, null, false)
@@ -924,6 +953,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ProfileScreen(
     onLogout: () -> Unit,
+    focusRequester: FocusRequester = remember { FocusRequester() },
 ) {
     val context = LocalContext.current
     val isTvMode = LocalIsTvMode.current
@@ -1098,6 +1128,7 @@ fun ProfileScreen(
                                 .fillMaxWidth()
                                 .height(if (isTvMode) 50.dp else 44.dp)
                                 .scale(buttonScale)
+                                .focusRequester(focusRequester)
                                 .onFocusChanged { buttonFocused = it.isFocused },
                             shape = RoundedCornerShape(10.dp),
                             colors = Material3ButtonDefaults.buttonColors(
@@ -2535,11 +2566,14 @@ private fun updateSettingsUi(
 }
 
 @Composable
-fun AddChannelScreenXML(onChannelAdded: () -> Unit) {
+fun AddChannelScreenXML(
+    onChannelAdded: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val context = androidx.compose.ui.platform.LocalContext.current as MainActivity
     val scope = rememberCoroutineScope()
     androidx.compose.ui.viewinterop.AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         factory = { ctx ->
             val view = android.view.LayoutInflater.from(ctx).inflate(R.layout.activity_add_channel, null, false)
             context.setupAddChannelUi(view, scope, onChannelAdded)
