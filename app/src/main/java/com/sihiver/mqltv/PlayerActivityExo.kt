@@ -712,6 +712,7 @@ class PlayerActivityExo : ComponentActivity() {
                 }
             }.apply {
                 setEnableDecoderFallback(true)
+                setAllowedVideoJoiningTimeMs(5000L)
 
                 // Map setting "acceleration" ke prioritas decoder.
                 // - HW/HW+: MediaCodec diprioritaskan, FFmpeg hanya fallback.
@@ -753,8 +754,8 @@ class PlayerActivityExo : ComponentActivity() {
                 .setPrioritizeTimeOverSizeThresholds(true) // live: utamakan durasi, bukan ukuran
                 .build()
 
-            // TrackSelector dengan tunneling (hardware decode tunnel) hanya jika mode HW+ (Tunneling) dipilih
-            val isTunnelingEnabled = accelerationSetting == "HW+ (Tunneling)" || accelerationSetting == "HW+ (Hardware+)"
+            // TrackSelector dengan tunneling hanya jika mode "HW+ (Tunneling)" secara spesifik dipilih
+            val isTunnelingEnabled = accelerationSetting == "HW+ (Tunneling)"
             val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this).apply {
                 setParameters(
                     buildUponParameters()

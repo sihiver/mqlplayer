@@ -51,6 +51,7 @@ object LiveExoPlayerFactory {
             }
         }.apply {
             setEnableDecoderFallback(true)
+            setAllowedVideoJoiningTimeMs(5000L)
             val extensionMode = when (accelerationSetting) {
                 "SW (Software)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 "HW (Hardware)", "HW+ (Hardware+)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -81,10 +82,11 @@ object LiveExoPlayerFactory {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        val isTunnelingEnabled = accelerationSetting == "HW+ (Tunneling)"
         val trackSelector = DefaultTrackSelector(context).apply {
             setParameters(
                 buildUponParameters()
-                    .setTunnelingEnabled(true)
+                    .setTunnelingEnabled(isTunnelingEnabled)
                     .build()
             )
         }
