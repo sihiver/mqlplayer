@@ -91,6 +91,8 @@ class PlayerActivityVLC : ComponentActivity() {
     private var idleCloseTimeoutMs: Long = 0L
     private var lastUserInteractionAtMs: Long = 0L
     private var idleCloseRunnable: Runnable? = null
+    private var idleDialog: android.app.AlertDialog? = null
+    private var idleCountdownRunnable: Runnable? = null
 
     private lateinit var presenceManager: PresenceManager
 
@@ -160,9 +162,14 @@ class PlayerActivityVLC : ComponentActivity() {
         }
 
         // Backward compat
-        val hours = prefs.getInt("idle_close_hours", 0)
-        if (hours <= 0) return 0L
-        return hours.toLong() * 60L * 60L * 1000L
+        val hours = prefs.getInt("idle_close_hours", -1)
+        if (hours >= 0) {
+            if (hours <= 0) return 0L
+            return hours.toLong() * 60L * 60L * 1000L
+        }
+
+        // Default to 1 hour (60 minutes) if not set
+        return 60L * 60L * 1000L
     }
 
     private fun markUserInteraction() {
@@ -185,9 +192,9 @@ class PlayerActivityVLC : ComponentActivity() {
                 if (idleFor >= timeout) {
                     Log.d(
                         "PlayerActivityVLC",
-                        "Idle timeout reached (${timeout}ms), closing player"
+                        "Idle timeout reached (${timeout}ms), showing confirmation dialog"
                     )
-                    closePlayerAndFinish("idle_timeout")
+                    showIdleConfirmationDialog()
                     return
                 }
 
@@ -201,6 +208,57 @@ class PlayerActivityVLC : ComponentActivity() {
         idleCloseRunnable?.let(uiHandler::removeCallbacks)
         idleCloseRunnable = null
         idleCloseTimeoutMs = 0L
+
+        idleDialog?.dismiss()
+        idleDialog = null
+        idleCountdownRunnable?.let(uiHandler::removeCallbacks)
+        idleCountdownRunnable = null
+    }
+
+    private fun showIdleConfirmationDialog() {
+        // Stop watcher first so we don't trigger multiple dialogs
+        stopIdleCloseWatcher()
+
+        var countdownSeconds = 60
+        val dialogBuilder = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Inaktivitas Dideteksi")
+            .setMessage("Apakah Anda masih menonton? Aplikasi akan keluar otomatis dalam $countdownSeconds detik.")
+            .setPositiveButton("Ya (Tetap Menonton)") { dialog, _ ->
+                dialog.dismiss()
+                markUserInteraction()
+                startIdleCloseWatcher()
+            }
+            .setNegativeButton("Tidak (Keluar)") { dialog, _ ->
+                dialog.dismiss()
+                closePlayerAndFinish("idle_timeout_confirmed")
+            }
+            .setOnCancelListener {
+                markUserInteraction()
+                startIdleCloseWatcher()
+            }
+            .setOnDismissListener {
+                idleCountdownRunnable?.let(uiHandler::removeCallbacks)
+                idleCountdownRunnable = null
+                idleDialog = null
+            }
+
+        val dialog = dialogBuilder.create()
+        idleDialog = dialog
+        dialog.show()
+
+        idleCountdownRunnable = object : Runnable {
+            override fun run() {
+                countdownSeconds--
+                if (countdownSeconds <= 0) {
+                    dialog.dismiss()
+                    closePlayerAndFinish("idle_timeout")
+                } else {
+                    dialog.setMessage("Apakah Anda masih menonton? Aplikasi akan keluar otomatis dalam $countdownSeconds detik.")
+                    uiHandler.postDelayed(this, 1000L)
+                }
+            }
+        }
+        uiHandler.postDelayed(idleCountdownRunnable!!, 1000L)
     }
 
     override fun onUserInteraction() {

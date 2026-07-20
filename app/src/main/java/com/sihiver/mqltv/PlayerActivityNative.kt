@@ -72,6 +72,13 @@ class PlayerActivityNative : ComponentActivity() {
 
     private lateinit var channelListLauncher: ActivityResultLauncher<Intent>
 
+    private var isClosingPlayer: Boolean = false
+    private var idleCloseTimeoutMs: Long = 0L
+    private var lastUserInteractionAtMs: Long = 0L
+    private var idleCloseRunnable: Runnable? = null
+    private var idleDialog: android.app.AlertDialog? = null
+    private var idleCountdownRunnable: Runnable? = null
+
     private fun startFallbackPlayer(channelId: Int) {
         if (fallbackStarted) return
         fallbackStarted = true
@@ -211,9 +218,7 @@ class PlayerActivityNative : ComponentActivity() {
                 val isBuffering = remember { mutableStateOf(true) }
 
                 BackHandler {
-                    // Send offline presence before closing
-                    presenceManager.sendOfflinePresence()
-                    finish()
+                    closePlayerAndFinish("back")
                 }
 
                 Box(
@@ -484,14 +489,161 @@ class PlayerActivityNative : ComponentActivity() {
         recreate()
     }
 
-    override fun onStop() {
-        super.onStop()
-        // Send offline presence when activity stops
+    override fun onResume() {
+        super.onResume()
+        startIdleCloseWatcher()
+    }
+
+    override fun onPause() {
+        numericCommitRunnable?.let(uiHandler::removeCallbacks)
+        numericCommitRunnable = null
+        numericChannelInput.setLength(0)
+        numericInputDisplay.value = ""
+        stopIdleCloseWatcher()
+        super.onPause()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        markUserInteraction()
+    }
+
+    private fun readIdleCloseTimeoutMs(): Long {
+        val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
+        val minutes = prefs.getInt("idle_close_minutes", -1)
+        if (minutes >= 0) {
+            if (minutes <= 0) return 0L
+            return minutes.toLong() * 60L * 1000L
+        }
+
+        // Backward compat
+        val hours = prefs.getInt("idle_close_hours", -1)
+        if (hours >= 0) {
+            if (hours <= 0) return 0L
+            return hours.toLong() * 60L * 60L * 1000L
+        }
+
+        // Default to 1 hour (60 minutes) if not set
+        return 60L * 60L * 1000L
+    }
+
+    private fun markUserInteraction() {
+        if (idleCloseTimeoutMs <= 0L) return
+        lastUserInteractionAtMs = SystemClock.elapsedRealtime()
+    }
+
+    private fun startIdleCloseWatcher() {
+        stopIdleCloseWatcher()
+        idleCloseTimeoutMs = readIdleCloseTimeoutMs()
+        if (idleCloseTimeoutMs <= 0L) return
+
+        lastUserInteractionAtMs = SystemClock.elapsedRealtime()
+        idleCloseRunnable = object : Runnable {
+            override fun run() {
+                val timeout = idleCloseTimeoutMs
+                if (timeout <= 0L) return
+
+                val idleFor = SystemClock.elapsedRealtime() - lastUserInteractionAtMs
+                if (idleFor >= timeout) {
+                    android.util.Log.d(
+                        "PlayerActivityNative",
+                        "Idle timeout reached (${timeout}ms), showing confirmation dialog"
+                    )
+                    showIdleConfirmationDialog()
+                    return
+                }
+
+                uiHandler.postDelayed(this, 60_000L)
+            }
+        }
+        uiHandler.postDelayed(idleCloseRunnable!!, 60_000L)
+    }
+
+    private fun stopIdleCloseWatcher() {
+        idleCloseRunnable?.let(uiHandler::removeCallbacks)
+        idleCloseRunnable = null
+        idleCloseTimeoutMs = 0L
+
+        idleDialog?.dismiss()
+        idleDialog = null
+        idleCountdownRunnable?.let(uiHandler::removeCallbacks)
+        idleCountdownRunnable = null
+    }
+
+    private fun showIdleConfirmationDialog() {
+        // Stop watcher first so we don't trigger multiple dialogs
+        stopIdleCloseWatcher()
+
+        var countdownSeconds = 60
+        val dialogBuilder = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Inaktivitas Dideteksi")
+            .setMessage("Apakah Anda masih menonton? Aplikasi akan keluar otomatis dalam $countdownSeconds detik.")
+            .setPositiveButton("Ya (Tetap Menonton)") { dialog, _ ->
+                dialog.dismiss()
+                markUserInteraction()
+                startIdleCloseWatcher()
+            }
+            .setNegativeButton("Tidak (Keluar)") { dialog, _ ->
+                dialog.dismiss()
+                closePlayerAndFinish("idle_timeout_confirmed")
+            }
+            .setOnCancelListener {
+                markUserInteraction()
+                startIdleCloseWatcher()
+            }
+            .setOnDismissListener {
+                idleCountdownRunnable?.let(uiHandler::removeCallbacks)
+                idleCountdownRunnable = null
+                idleDialog = null
+            }
+
+        val dialog = dialogBuilder.create()
+        idleDialog = dialog
+        dialog.show()
+
+        idleCountdownRunnable = object : Runnable {
+            override fun run() {
+                countdownSeconds--
+                if (countdownSeconds <= 0) {
+                    dialog.dismiss()
+                    closePlayerAndFinish("idle_timeout")
+                } else {
+                    dialog.setMessage("Apakah Anda masih menonton? Aplikasi akan keluar otomatis dalam $countdownSeconds detik.")
+                    uiHandler.postDelayed(this, 1000L)
+                }
+            }
+        }
+        uiHandler.postDelayed(idleCountdownRunnable!!, 1000L)
+    }
+
+    private fun closePlayerAndFinish(reason: String) {
+        if (isClosingPlayer) return
+        if (isFinishing || isDestroyed) return
+        isClosingPlayer = true
+
+        android.util.Log.d("PlayerActivityNative", "Closing player & finishing (reason=$reason)")
+        
+        // Send offline presence
         presenceManager.sendOfflinePresence()
+        
+        try {
+            stopIdleCloseWatcher()
+        } catch (_: Exception) {
+            // Ignore
+        }
+
         runCatching {
             videoView?.stopPlayback()
         }
         videoView = null
+
+        finish()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Ensure everything is closed if onStop is hit without back
+        closePlayerAndFinish("stop")
     }
 
     override fun onDestroy() {

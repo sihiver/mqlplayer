@@ -2483,7 +2483,8 @@ private fun setupSettingsUi(
         
         var current = prefs.getInt("idle_close_minutes", -1)
         if (current < 0) {
-            current = (prefs.getInt("idle_close_hours", 0).coerceAtLeast(0)) * 60
+            val legacyHours = prefs.getInt("idle_close_hours", -1)
+            current = if (legacyHours >= 0) legacyHours * 60 else 60
         }
         val checkedItem = values.indexOf(current).takeIf { it >= 0 } ?: 0
         
@@ -2559,7 +2560,8 @@ private fun updateSettingsUi(
 
     var minutes = prefs.getInt("idle_close_minutes", -1)
     if (minutes < 0) {
-        minutes = (prefs.getInt("idle_close_hours", 0).coerceAtLeast(0)) * 60
+        val legacyHours = prefs.getInt("idle_close_hours", -1)
+        minutes = if (legacyHours >= 0) legacyHours * 60 else 60
     }
     val idleLabel = if (minutes <= 0) "Off" else if (minutes < 60) "$minutes Menit" else "${minutes / 60} Jam"
     setSubtitle(R.id.setting_idle, "Jika tidak ada interaksi: $idleLabel")
