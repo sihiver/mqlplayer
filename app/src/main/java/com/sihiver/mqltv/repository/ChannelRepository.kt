@@ -1687,34 +1687,17 @@ object ChannelRepository {
 
                 val text = connection.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(text)
-                val streamUrl = json.optString("streamUrl", "").trim()
+                val streamUrl = json.optString("streamUrl", "").ifBlank {
+                    json.optString("stream_url", "").ifBlank {
+                        json.optString("url", "")
+                    }
+                }.trim()
                 if (streamUrl.isEmpty()) {
-                    Log.e("ChannelRepository", "fetchChannelStreamInfo response missing streamUrl")
+                    Log.e("ChannelRepository", "fetchChannelStreamInfo response missing streamUrl / stream_url")
                     return@withContext null
                 }
 
-                val drmType = json.optString("drmType", "").trim()
-                val drmKey = json.optString("drmKey", "").trim()
-                val userAgent = json.optString("userAgent", "").trim()
-                val referer = json.optString("referer", "").trim()
-
-                val drmPart = when {
-                    drmType.contains("clearkey", ignoreCase = true) -> {
-                        if (drmKey.contains(":")) "clearkey-hex:$drmKey" else "clearkey:$drmKey"
-                    }
-                    drmType.contains("widevine", ignoreCase = true) -> drmKey
-                    else -> if (drmKey.contains(":")) "clearkey-hex:$drmKey" else drmKey
-                }
-
-                val streamHeaders = mutableMapOf<String, String>()
-                if (userAgent.isNotEmpty()) {
-                    streamHeaders["User-Agent"] = userAgent
-                }
-                if (referer.isNotEmpty()) {
-                    streamHeaders["Referer"] = referer
-                }
-
-                val finalDrmLicenseUrl = DrmPlaybackHelper.encodeDrmLicenseUrl(drmPart, streamHeaders)
+                val finalDrmLicenseUrl = DrmPlaybackHelper.resolveV216JsonDrmLicenseUrl(json)
 
                 channel.copy(
                     url = streamUrl,

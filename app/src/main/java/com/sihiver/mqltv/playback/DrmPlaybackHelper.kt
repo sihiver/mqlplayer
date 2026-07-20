@@ -1,20 +1,28 @@
 package com.sihiver.mqltv.playback
 
+import android.content.Context
 import android.util.Base64
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.DrmSessionManager
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.sihiver.mqltv.model.Channel
+import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * DRM + header HTTP untuk stream v216 / Widevine.
@@ -35,6 +43,33 @@ object DrmPlaybackHelper {
     /** Window live DASH lama (channel tersimpan sebelum v216 tanpa query di JSON). */
     private const val LIVE_WINDOW_SEC = 7800L
 
+    private val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                android.util.Log.d(
+                    "DrmPlaybackHelper",
+                    "OkHttp REQUEST: ${req.method} ${req.url}" +
+                        " | User-Agent=${req.header("User-Agent")}" +
+                        " | Referer=${req.header("Referer")}" +
+                        " | Origin=${req.header("Origin")}" +
+                        " | headers=${req.headers.names()}"
+                )
+                val resp = chain.proceed(req)
+                android.util.Log.d(
+                    "DrmPlaybackHelper",
+                    "OkHttp RESPONSE: ${resp.code} for ${req.url}"
+                )
+                resp
+            }
+            .build()
+    }
+
     data class ParsedPlaybackDrm(
         val drmSessionManager: DrmSessionManager?,
         val streamHeaders: Map<String, String>,
@@ -47,13 +82,18 @@ object DrmPlaybackHelper {
     fun createHttpDataSourceFactory(
         drmLicenseUrl: String,
         userAgent: String = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36",
-    ): DefaultHttpDataSource.Factory {
-        val factory = DefaultHttpDataSource.Factory()
-            .setUserAgent(userAgent)
-            .setConnectTimeoutMs(30_000)
-            .setReadTimeoutMs(30_000)
-            .setAllowCrossProtocolRedirects(true)
-        val headers = parseStreamHeaders(drmLicenseUrl)
+    ): HttpDataSource.Factory {
+        val rawHeaders = parseStreamHeaders(drmLicenseUrl)
+        val headers = rawHeaders.filterValues {
+            it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true)
+        }
+        val customUa = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+        val effectiveUa = customUa.takeIf { !it.isNullOrBlank() } ?: userAgent
+
+        android.util.Log.d("DrmPlaybackHelper", "createHttpDataSourceFactory: effectiveUa=$effectiveUa, headers=$headers")
+
+        val factory = OkHttpDataSource.Factory(okHttpClient)
+            .setUserAgent(effectiveUa)
         if (headers.isNotEmpty()) {
             factory.setDefaultRequestProperties(headers)
         }
@@ -66,14 +106,9 @@ object DrmPlaybackHelper {
         return path.endsWith(".mpd", ignoreCase = true)
     }
 
-    /** URL manifest tanpa window `?start=` / `?end=` untuk unduh MPD. */
+    /** URL manifest tanpa fragment `#` untuk unduh MPD. Query parameter seperti `?id=...` tetap dipertahankan. */
     fun manifestUrlForPlayback(streamUrl: String): String {
-        val trimmed = streamUrl.trim()
-        return if (isDashMpdUrl(trimmed)) {
-            trimmed.substringBefore('#').substringBefore('?')
-        } else {
-            trimmed
-        }
+        return streamUrl.trim().substringBefore('#')
     }
 
     /**
@@ -81,13 +116,37 @@ object DrmPlaybackHelper {
      * DRM + header mengikuti [resolveV216JsonDrmLicenseUrl] (sama field v216: `url_license`, `header_iptv`).
      */
     fun resolveChannelForPlayback(channel: Channel): Channel {
-        val url = channel.url.trim()
-        if (!isDashMpdUrl(url)) return channel
+        var url = channel.url.trim()
+        var drmLicenseUrl = channel.drmLicenseUrl.trim()
+
+        // Jika URL stream mengandung header pipe `url|User-Agent=...` atau `url|hdr:...`
+        if (url.contains("|")) {
+            val parts = url.split("|")
+            val cleanUrl = parts.first().trim()
+            val pipePart = parts.drop(1).joinToString("|")
+            val (extractedDrm, extractedHeaders) = splitDrmAndHeaders(pipePart)
+            url = cleanUrl
+            if (extractedHeaders.isNotEmpty() || extractedDrm.isNotBlank()) {
+                val currentHeaders = parseStreamHeaders(drmLicenseUrl).toMutableMap()
+                currentHeaders.putAll(extractedHeaders)
+                val currentDrm = splitDrmAndHeaders(drmLicenseUrl).first.ifBlank { extractedDrm }
+                drmLicenseUrl = encodeDrmLicenseUrl(currentDrm, currentHeaders)
+            }
+        }
+
+        if (!isDashMpdUrl(url)) {
+            return if (url != channel.url || drmLicenseUrl != channel.drmLicenseUrl) {
+                channel.copy(url = url, drmLicenseUrl = drmLicenseUrl)
+            } else {
+                channel
+            }
+        }
+
         val normalized = when {
             url.contains("start=", ignoreCase = true) -> resolveLiveWindowUrl(url)
             else -> manifestUrlForPlayback(url)
         }
-        return if (normalized != url) channel.copy(url = normalized) else channel
+        return channel.copy(url = normalized, drmLicenseUrl = drmLicenseUrl)
     }
 
     fun applyV216ImportOverrides(channel: Channel): Channel = resolveChannelForPlayback(channel)
@@ -143,6 +202,42 @@ object DrmPlaybackHelper {
         }
 
         return builder.build()
+    }
+
+    fun buildMediaSource(
+        context: Context,
+        channel: Channel,
+    ): MediaSource {
+        val resolved = resolveChannelForPlayback(channel)
+        val mediaItem = createMediaItem(resolved)
+        val effectiveDrm = sanitizeForPlayback(resolved.drmLicenseUrl)
+        val httpFactory = createHttpDataSourceFactory(effectiveDrm)
+        val drmSessionManager = createDrmSessionManager(effectiveDrm)
+
+        val streamUrl = resolved.url.trim().lowercase(Locale.US)
+        return when {
+            streamUrl.contains(".mpd") || isDashMpdUrl(streamUrl) -> {
+                val factory = DashMediaSource.Factory(httpFactory)
+                if (drmSessionManager != null) {
+                    factory.setDrmSessionManagerProvider { drmSessionManager }
+                }
+                factory.createMediaSource(mediaItem)
+            }
+            streamUrl.contains(".m3u8") -> {
+                val factory = HlsMediaSource.Factory(httpFactory)
+                if (drmSessionManager != null) {
+                    factory.setDrmSessionManagerProvider { drmSessionManager }
+                }
+                factory.createMediaSource(mediaItem)
+            }
+            else -> {
+                val factory = ProgressiveMediaSource.Factory(httpFactory)
+                if (drmSessionManager != null) {
+                    factory.setDrmSessionManagerProvider { drmSessionManager }
+                }
+                factory.createMediaSource(mediaItem)
+            }
+        }
     }
 
     fun createPlaybackDrm(drmLicenseUrl: String): ParsedPlaybackDrm {
@@ -227,10 +322,15 @@ object DrmPlaybackHelper {
         return if (drm.isBlank()) hdrSegment else "$drm|$hdrSegment"
     }
 
-    /** Untuk impor JSON v216. */
+    /** Untuk impor JSON v216 / VisionPlus. */
     fun resolveV216JsonDrmLicenseUrl(item: JSONObject): String {
-        val streamHeaders = parseV216StreamHeaders(item.optString("header_iptv", "").trim())
-        val jenis = item.optString("jenis", "").trim().lowercase(Locale.US)
+        val streamHeaders = parseV216StreamHeaders(item)
+        val jenis = item.optString("jenis", "").ifBlank {
+            val drmType = item.optString("drm_type", "").ifBlank { item.optString("drmType", "") }
+            if (drmType.contains("clearkey", ignoreCase = true)) "dash-clearkey"
+            else if (drmType.contains("widevine", ignoreCase = true)) "dash-widevine"
+            else drmType
+        }.trim().lowercase(Locale.US)
 
         val drmPart = when {
             jenis.contains("clearkey") -> resolveV216ClearKeyDrmPart(item)
@@ -243,11 +343,18 @@ object DrmPlaybackHelper {
 
     /**
      * Channel `dash-clearkey` (MNCTV, SCTV, TransTV, …) sering punya URL Widevine di
-     * `header_license` hanya sebagai metadata; kunci sebenarnya ada di `url_license`.
-     * Jangan pakai Widevine untuk channel tersebut — itu penyebab ANTV jalan, RCTI/MNC gagal.
+     * `header_license` hanya sebagai metadata; kunci sebenarnya ada di `url_license` atau `drm_key`.
      */
     private fun resolveV216ClearKeyDrmPart(item: JSONObject): String {
-        val urlLicense = item.optString("url_license", "").trim()
+        val urlLicense = item.optString("url_license", "").ifBlank {
+            item.optString("drm_key", "").ifBlank { item.optString("drmKey", "") }
+        }.trim()
+
+        if (urlLicense.startsWith(PREFIX_CLEARKEY_HEX, ignoreCase = true) ||
+            urlLicense.startsWith(PREFIX_CLEARKEY, ignoreCase = true)
+        ) {
+            return urlLicense
+        }
         if (looksLikeClearKeyHexPair(urlLicense)) {
             return "$PREFIX_CLEARKEY_HEX$urlLicense"
         }
@@ -283,7 +390,10 @@ object DrmPlaybackHelper {
                 // ignore
             }
         }
-        val urlLicense = item.optString("url_license", "").trim()
+        val urlLicense = item.optString("url_license", "").ifBlank {
+            item.optString("drm_key", "").ifBlank { item.optString("drmKey", "") }
+        }.trim()
+
         if (urlLicense.startsWith("http://", ignoreCase = true) ||
             urlLicense.startsWith("https://", ignoreCase = true)
         ) {
@@ -317,34 +427,64 @@ object DrmPlaybackHelper {
             key.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
     }
 
-    private fun parseV216StreamHeaders(headerIptvRaw: String): Map<String, String> {
-        if (headerIptvRaw.isBlank() || headerIptvRaw.equals("none", ignoreCase = true)) {
-            return emptyMap()
-        }
-        return try {
-            val json = JSONObject(headerIptvRaw)
-            buildMap {
+    fun parseV216StreamHeaders(item: JSONObject): Map<String, String> {
+        val headerIptvRaw = item.optString("header_iptv", "").trim()
+        val headers = mutableMapOf<String, String>()
+        if (headerIptvRaw.isNotBlank() && !headerIptvRaw.equals("none", ignoreCase = true)) {
+            try {
+                val json = JSONObject(headerIptvRaw)
                 json.keys().forEach { key ->
                     val value = json.optString(key, "").trim()
                     if (key.isNotBlank() && value.isNotBlank() && !value.equals("none", ignoreCase = true)) {
-                        put(key, value)
+                        headers[key] = value
                     }
                 }
+            } catch (_: Exception) {
+                // ignore
             }
-        } catch (_: Exception) {
-            emptyMap()
         }
+
+        // Top-level fallbacks (misal: "user_agent": "Mozilla/5.0")
+        val ua = item.optString("user_agent", "").ifBlank { item.optString("userAgent", "") }.trim()
+        if (ua.isNotBlank() && !headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) {
+            headers["User-Agent"] = ua
+        }
+        val ref = item.optString("referer", "").ifBlank { item.optString("Referer", "") }.trim()
+        if (ref.isNotBlank() && !headers.keys.any { it.equals("Referer", ignoreCase = true) }) {
+            headers["Referer"] = ref
+        }
+        val orig = item.optString("origin", "").ifBlank { item.optString("Origin", "") }.trim()
+        if (orig.isNotBlank() && !headers.keys.any { it.equals("Origin", ignoreCase = true) }) {
+            headers["Origin"] = orig
+        }
+
+        return headers
     }
 
-    /** Pisahkan bagian DRM (boleh berisi `|` untuk header Widevine) dari segmen `hdr:`. */
+    /** Pisahkan bagian DRM (boleh berisi `|` untuk header Widevine) dari segmen `hdr:` atau `Key=Value`. */
     private fun splitDrmAndHeaders(raw: String): Pair<String, Map<String, String>> {
         val drmParts = mutableListOf<String>()
-        var streamHeaders = emptyMap<String, String>()
+        val streamHeaders = mutableMapOf<String, String>()
         for (part in raw.split("|")) {
             val p = part.trim()
             if (p.isBlank()) continue
             if (p.startsWith(HDR_SEGMENT, ignoreCase = true)) {
-                streamHeaders = decodeHeaderMap(p.removePrefix(HDR_SEGMENT).trim())
+                streamHeaders.putAll(decodeHeaderMap(p.removePrefix(HDR_SEGMENT).trim()))
+            } else if (p.contains("=") && !p.startsWith("http://", ignoreCase = true) && !p.startsWith("https://", ignoreCase = true)) {
+                val key = p.substringBefore("=").trim()
+                val value = p.substringAfter("=").trim()
+                val headerName = when {
+                    key.equals("http-user-agent", ignoreCase = true) || key.equals("user-agent", ignoreCase = true) || key.equals("ua", ignoreCase = true) -> "User-Agent"
+                    key.equals("http-referrer", ignoreCase = true) || key.equals("referer", ignoreCase = true) || key.equals("referrer", ignoreCase = true) -> "Referer"
+                    key.equals("origin", ignoreCase = true) -> "Origin"
+                    key.equals("authorization", ignoreCase = true) || key.equals("auth", ignoreCase = true) -> "Authorization"
+                    else -> key
+                }
+                if (headerName.isNotBlank() && value.isNotBlank()) {
+                    streamHeaders[headerName] = value
+                } else {
+                    drmParts.add(p)
+                }
             } else {
                 drmParts.add(p)
             }
@@ -358,7 +498,7 @@ object DrmPlaybackHelper {
 
     private fun decodeHeaderMap(payload: String): Map<String, String> {
         if (payload.isBlank()) return emptyMap()
-        val jsonText = if (payload.startsWith("{")) {
+        var jsonText = if (payload.startsWith("{")) {
             payload
         } else {
             try {
@@ -367,12 +507,25 @@ object DrmPlaybackHelper {
                 return emptyMap()
             }
         }
+        jsonText = jsonText.trim()
+        if (jsonText.startsWith("\uFEFF")) {
+            jsonText = jsonText.substring(1).trim()
+        }
+        if (jsonText.startsWith("\"")) {
+            try {
+                jsonText = JSONObject("{\"v\":$jsonText}").optString("v", jsonText)
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
         return try {
             val json = JSONObject(jsonText)
             buildMap {
                 json.keys().forEach { key ->
                     val value = json.optString(key, "").trim()
-                    if (key.isNotBlank() && value.isNotBlank()) put(key, value)
+                    if (key.isNotBlank() && value.isNotBlank() && !value.equals("none", ignoreCase = true)) {
+                        put(key, value)
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -492,10 +645,8 @@ object DrmPlaybackHelper {
                     }
                 }
             }
-            val httpFactory = DefaultHttpDataSource.Factory()
+            val httpFactory = OkHttpDataSource.Factory(okHttpClient)
                 .setUserAgent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
-                .setConnectTimeoutMs(30_000)
-                .setReadTimeoutMs(30_000)
             val drmCallback = HttpMediaDrmCallback(actualLicenseUrl, httpFactory)
             customHeaders.forEach { (k, v) -> drmCallback.setKeyRequestProperty(k, v) }
             DefaultDrmSessionManager.Builder()

@@ -43,6 +43,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.model.Channel
+import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
@@ -241,7 +242,12 @@ class PlayerActivityNative : ComponentActivity() {
                                 }
                                 vv.post {
                                     runCatching {
-                                        vv.setVideoURI(streamUrl.toUri())
+                                        val headers = DrmPlaybackHelper.parseStreamHeaders(resolvedChannel.drmLicenseUrl)
+                                        if (headers.isNotEmpty()) {
+                                            vv.setVideoURI(streamUrl.toUri(), headers)
+                                        } else {
+                                            vv.setVideoURI(streamUrl.toUri())
+                                        }
                                     }.onFailure {
                                         isBuffering.value = false
                                         Toast.makeText(

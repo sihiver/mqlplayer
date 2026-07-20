@@ -958,15 +958,15 @@ class PlayerActivityExo : ComponentActivity() {
             // Set player to view
             playerView?.player = exoPlayer
             
-            // Create media item and start playback
-            val mediaItem = createMediaItem(resolved)
+            // Create media source and start playback
+            val mediaSource = DrmPlaybackHelper.buildMediaSource(this, resolved)
             // Send online presence when starting playback from intent or initial load
             try {
                 presenceManager.sendOnlinePresence(resolved.name, resolved.url)
             } catch (_: Exception) {
                 // ignore presence failures
             }
-            exoPlayer?.setMediaItem(mediaItem)
+            exoPlayer?.setMediaSource(mediaSource)
             exoPlayer?.prepare()
             
             Log.d("PlayerActivityExo", "ExoPlayer initialized with FFmpeg support")

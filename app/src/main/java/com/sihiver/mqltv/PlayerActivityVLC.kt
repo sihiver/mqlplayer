@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sihiver.mqltv.model.Channel
+import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
@@ -805,6 +806,16 @@ class PlayerActivityVLC : ComponentActivity() {
                 }
                 addOption(":network-caching=1500")
                 addOption(":live-caching=1500")
+                val streamHeaders = DrmPlaybackHelper.parseStreamHeaders(ch.drmLicenseUrl)
+                streamHeaders.forEach { (key, value) ->
+                    if (key.isNotBlank() && value.isNotBlank()) {
+                        when {
+                            key.equals("User-Agent", ignoreCase = true) -> addOption(":http-user-agent=$value")
+                            key.equals("Referer", ignoreCase = true) -> addOption(":http-referrer=$value")
+                            key.equals("Origin", ignoreCase = true) -> addOption(":http-origin=$value")
+                        }
+                    }
+                }
             }
 
             vlcPlayer?.media = media
