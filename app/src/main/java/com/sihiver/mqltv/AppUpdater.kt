@@ -53,6 +53,7 @@ object AppUpdater {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     pInfo.longVersionCode.toInt()
                 } else {
+                    @Suppress("DEPRECATION")
                     pInfo.versionCode
                 }
             } catch (_: Exception) {

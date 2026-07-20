@@ -1,4 +1,4 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
 package com.sihiver.mqltv.ui.live
 
@@ -48,8 +48,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.core.os.ConfigurationCompat
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +60,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.intl.Locale as ComposeLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +77,7 @@ import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 private val PortraitLiveBackgroundBrush = Brush.verticalGradient(
     colors = listOf(
@@ -249,10 +249,7 @@ fun PortraitLiveGuideScreen(
     onInlineFullscreenChanged: (isLandscape: Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val locale = remember(configuration) {
-        ConfigurationCompat.getLocales(configuration).get(0) ?: Locale.getDefault()
-    }
+    val locale = ComposeLocale.current.platformLocale
     val presenceManager = remember { PresenceManager(context.applicationContext) }
     val scope = rememberCoroutineScope()
 
@@ -327,7 +324,7 @@ fun PortraitLiveGuideScreen(
 
     LaunchedEffect(videoChromeVisible, videoChromeIdleReset) {
         if (!videoChromeVisible) return@LaunchedEffect
-        kotlinx.coroutines.delay(4_000)
+        kotlinx.coroutines.delay(4_000.milliseconds)
         videoChromeVisible = false
     }
 
@@ -617,6 +614,7 @@ fun PortraitLiveGuideScreen(
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun PortraitInlinePlayer(
     channel: Channel?,
@@ -638,10 +636,10 @@ private fun PortraitInlinePlayer(
             android.util.Log.e("PortraitInlinePlayer", "Error resolving channel", e)
             null
         }
-        if (resolved != null) {
-            playbackChannel = DrmPlaybackHelper.resolveChannelForPlayback(resolved)
+        playbackChannel = if (resolved != null) {
+            DrmPlaybackHelper.resolveChannelForPlayback(resolved)
         } else {
-            playbackChannel = DrmPlaybackHelper.resolveChannelForPlayback(channel)
+            DrmPlaybackHelper.resolveChannelForPlayback(channel)
         }
     }
 
@@ -740,7 +738,7 @@ private fun GuideChannelRow(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
-    val locale = ConfigurationCompat.getLocales(LocalConfiguration.current).get(0) ?: Locale.getDefault()
+    val locale = ComposeLocale.current.platformLocale
     val bg = if (isSelected) Color(0x3327AEAE) else Color(0xFF1E2530)
     Row(
         modifier = Modifier

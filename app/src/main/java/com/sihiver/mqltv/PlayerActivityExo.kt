@@ -703,7 +703,10 @@ class PlayerActivityExo : ComponentActivity() {
                 ): AudioSink {
                     val defaultSink = DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(enableFloatOutput)
-                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .apply {
+                            @Suppress("DEPRECATION")
+                            setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        }
                         .build()
                     return DiscontinuityIgnoringAudioSink(defaultSink)
                 }

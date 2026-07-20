@@ -9,6 +9,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.sihiver.mqltv.repository.AuthRepository
@@ -142,6 +143,12 @@ class ExpiredActivity : ComponentActivity() {
                 mediaPlayer?.pause()
             }
         } catch (ignored: Exception) {}
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // Tombol back di remote TV → kembali ke layar sebelumnya.
+                finish()
+            }
+        })
     }
 
     private fun releaseBacksound() {
@@ -154,9 +161,4 @@ class ExpiredActivity : ComponentActivity() {
         } catch (ignored: Exception) {}
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        // Tombol back di remote TV → kembali ke layar sebelumnya.
-        super.onBackPressed()
-    }
 }
