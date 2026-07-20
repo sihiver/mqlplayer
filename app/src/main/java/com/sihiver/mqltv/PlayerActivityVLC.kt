@@ -662,16 +662,17 @@ class PlayerActivityVLC : ComponentActivity() {
     private fun setupPlayerWithChannel(ch: Channel) {
         try {
             val settings = readVideoSettings()
+            val resolved = DrmPlaybackHelper.resolveChannelForPlayback(ch)
             
-            Log.d("PlayerActivityVLC", "Playing: ${ch.name}, URL: ${ch.url}")
-            currentChannelName.value = ch.name
+            Log.d("PlayerActivityVLC", "Playing: ${resolved.name}, URL: ${resolved.url}")
+            currentChannelName.value = resolved.name
 
             // Semua jalur putar (grid, overlay, nomor, CH±) lewat initializePlayer
-            ChannelRepository.addToRecentlyWatched(this, ch.id)
+            ChannelRepository.addToRecentlyWatched(this, resolved.id)
 
             // Send online presence when initializing playback (cover starting from Home/MainActivity)
             try {
-                presenceManager.sendOnlinePresence(ch.name, ch.url)
+                presenceManager.sendOnlinePresence(resolved.name, resolved.url)
             } catch (_: Exception) {
                 // ignore presence failures
             }
@@ -760,9 +761,13 @@ class PlayerActivityVLC : ComponentActivity() {
                                 }
                                 if (!isVideoReady.value) {
                                     isVideoReady.value = true
-                                    Log.d("PlayerActivityVLC", "Video ready (${if (forceSoftwareDecoder) "SW" else "HW"}")
+                                    Log.d("PlayerActivityVLC", "Video ready (${if (forceSoftwareDecoder) "SW" else "HW"})")
                                     isBuffering.value = false
                                 }
+                            } else if (event.voutCount == 0 && isVideoReady.value && !forceSoftwareDecoder) {
+                                // HW decoder (misal AV1 MediaCodec) kehilangan output vout saat playback -> otomatis ke SW
+                                Log.w("PlayerActivityVLC", "HW decoder lost video output (vout=0) — switching to SW decoder")
+                                fallbackToSoftwareDecoder()
                             }
                         }
                         MediaPlayer.Event.TimeChanged -> {
@@ -777,12 +782,16 @@ class PlayerActivityVLC : ComponentActivity() {
                             isBuffering.value = false
                             // Stop heartbeat on error
                             presenceManager.stopHeartbeat()
-                            runOnUiThread {
-                                android.widget.Toast.makeText(
-                                    this@PlayerActivityVLC,
-                                    "Gagal memutar channel",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
+                            if (!forceSoftwareDecoder) {
+                                fallbackToSoftwareDecoder()
+                            } else {
+                                runOnUiThread {
+                                    android.widget.Toast.makeText(
+                                        this@PlayerActivityVLC,
+                                        "Gagal memutar channel",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         }
                     }
@@ -792,7 +801,7 @@ class PlayerActivityVLC : ComponentActivity() {
             // Attach to VLCVideoLayout - handles surface internally
             vlcPlayer?.attachViews(videoLayout, null, false, false)
             
-            val media = Media(libVLC, Uri.parse(ch.url)).apply {
+            val media = Media(libVLC, Uri.parse(resolved.url)).apply {
                 if (forceSoftwareDecoder) {
                     // Paksa SW decoder via per-media API (menambahkan :no-mediacodec :no-iomx)
                     try {
@@ -806,15 +815,22 @@ class PlayerActivityVLC : ComponentActivity() {
                 }
                 addOption(":network-caching=1500")
                 addOption(":live-caching=1500")
-                val streamHeaders = DrmPlaybackHelper.parseStreamHeaders(ch.drmLicenseUrl)
+                val streamHeaders = DrmPlaybackHelper.parseStreamHeaders(resolved.drmLicenseUrl)
+                var hasUa = false
                 streamHeaders.forEach { (key, value) ->
-                    if (key.isNotBlank() && value.isNotBlank()) {
+                    if (key.isNotBlank() && value.isNotBlank() && !value.equals("null", ignoreCase = true) && !value.equals("none", ignoreCase = true)) {
                         when {
-                            key.equals("User-Agent", ignoreCase = true) -> addOption(":http-user-agent=$value")
+                            key.equals("User-Agent", ignoreCase = true) -> {
+                                addOption(":http-user-agent=$value")
+                                hasUa = true
+                            }
                             key.equals("Referer", ignoreCase = true) -> addOption(":http-referrer=$value")
                             key.equals("Origin", ignoreCase = true) -> addOption(":http-origin=$value")
                         }
                     }
+                }
+                if (!hasUa) {
+                    addOption(":http-user-agent=Mozilla/5.0 (Linux; Android 10; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
                 }
             }
 
@@ -840,30 +856,7 @@ class PlayerActivityVLC : ComponentActivity() {
                     delay(4_000L)
                     if (!isVideoReady.value) {
                         Log.w("PlayerActivityVLC", "HW decoder timeout — falling back to SW decoder")
-                        forceSoftwareDecoder = true
-                        // Reinisialisasi player dengan SW decoder
-                        runOnUiThread {
-                            val playerToRelease = vlcPlayer
-                            val libToRelease = libVLC
-                            vlcPlayer = null
-                            libVLC = null
-                            try {
-                                playerToRelease?.apply {
-                                    volume = 0
-                                    try { setEventListener(null) } catch (_: Exception) {}
-                                    stop()
-                                    detachViews()
-                                }
-                            } catch (_: Exception) {}
-                            lifecycleScope.launch(Dispatchers.IO) {
-                                try {
-                                    playerToRelease?.release()
-                                    libToRelease?.release()
-                                } catch (_: Exception) {}
-                            }
-                            isReleasingPlayer = false
-                            initializePlayer()
-                        }
+                        fallbackToSoftwareDecoder()
                     }
                 }
             }
@@ -871,6 +864,34 @@ class PlayerActivityVLC : ComponentActivity() {
         } catch (e: Exception) {
             Log.e("PlayerActivityVLC", "Error initializing player", e)
             android.widget.Toast.makeText(this, "Error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun fallbackToSoftwareDecoder() {
+        if (forceSoftwareDecoder) return
+        Log.w("PlayerActivityVLC", "Triggering software decoder fallback")
+        forceSoftwareDecoder = true
+        runOnUiThread {
+            val playerToRelease = vlcPlayer
+            val libToRelease = libVLC
+            vlcPlayer = null
+            libVLC = null
+            try {
+                playerToRelease?.apply {
+                    volume = 0
+                    try { setEventListener(null) } catch (_: Exception) {}
+                    stop()
+                    detachViews()
+                }
+            } catch (_: Exception) {}
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    playerToRelease?.release()
+                    libToRelease?.release()
+                } catch (_: Exception) {}
+            }
+            isReleasingPlayer = false
+            initializePlayer()
         }
     }
 
