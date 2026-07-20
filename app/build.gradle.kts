@@ -9,7 +9,7 @@ plugins {
 
 android {
     namespace = "com.sihiver.mqltv"
-    compileSdk = 36
+    compileSdk = 37
 
     splits {
         abi {
@@ -23,7 +23,7 @@ android {
     defaultConfig {
         applicationId = "com.sihiver.mqltv"
         minSdk = 23
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 13
         versionName = "1.0.16"
 
