@@ -18,17 +18,13 @@ import java.net.URL
 /**
  * Presence ke backend (`POST .../public/presence`).
  *
- * **Catatan:** scaffold **mql_manager** di README hanya mencantumkan publik
- * `POST /public/login`, `GET /public/m3u/{id}.m3u`, `GET /public/users/{appKey}/playlist.m3u`.
- * Endpoint presence bersifat **opsional**; jika server mengembalikan 404, panggilan diabaikan.
- *
  * Flow:
  * 1. User clicks channel → sendOnlinePresence()
- * 2. After playback starts → startHeartbeat() (every 60 seconds)
+ * 2. After playback starts → startHeartbeat() (langsung ping, lalu tiap 60 detik)
  * 3. Player closes → sendOfflinePresence()
  *
  * Coroutine: satu [scope] anak [SupervisorJob] + IO; panggil [dispose] saat Activity/Composable
- * selesai agar job dibatalkan (tidak membuat CoroutineScope baru per request).
+ * selesai agar job dibatalkan.
  */
 class PresenceManager(private val context: Context) {
     companion object {
@@ -42,6 +38,12 @@ class PresenceManager(private val context: Context) {
     private var heartbeatJob: Job? = null
     private var currentChannelTitle: String? = null
     private var currentChannelUrl: String? = null
+
+    /** Flag idempotent — STATE_READY ExoPlayer bisa dipanggil berkali-kali
+     *  (buffering selesai, dll); tanpa guard ini timer terus direset dan
+     *  ping tidak pernah terkirim tepat waktu. */
+    @Volatile
+    private var isHeartbeatRunning = false
 
     @Volatile
     private var finalized = false
@@ -65,24 +67,36 @@ class PresenceManager(private val context: Context) {
     }
 
     /**
-     * Starts periodic heartbeat (every 60 seconds).
-     * Should be called after playback successfully starts.
-     * Call stopHeartbeat() to stop it.
+     * Starts periodic heartbeat.
+     *
+     * FIX 1 — Ping langsung di awal (sebelum delay) agar user tampil di dashboard
+     *          segera setelah mulai nonton, bukan 60 detik kemudian.
+     *
+     * FIX 2 — Idempotent: jika heartbeat sudah berjalan, tidak restart timer.
+     *          STATE_READY ExoPlayer bisa dipanggil berkali-kali saat buffering selesai;
+     *          tanpa guard ini timer direset terus → interval jadi acak.
      */
     fun startHeartbeat() {
         if (!supervisorJob.isActive) return
+        // Jika sudah berjalan, jangan restart — biarkan timer tetap konsisten
+        if (isHeartbeatRunning && heartbeatJob?.isActive == true) {
+            Log.d(TAG, "Heartbeat already running, skipping restart")
+            return
+        }
         stopHeartbeat()
+        isHeartbeatRunning = true
 
-        Log.d(TAG, "Starting heartbeat")
+        Log.d(TAG, "Starting heartbeat (immediate first ping)")
         heartbeatJob = scope.launch {
             while (isActive) {
-                delay(HEARTBEAT_INTERVAL_MS)
-
+                // Ping langsung — user tampil di dashboard segera tanpa nunggu 60 detik
                 sendPresence(
                     status = "heartbeat",
                     channelTitle = currentChannelTitle,
                     channelUrl = currentChannelUrl
                 )
+                // Baru delay untuk ping berikutnya
+                delay(HEARTBEAT_INTERVAL_MS)
             }
         }
     }
@@ -96,6 +110,17 @@ class PresenceManager(private val context: Context) {
             heartbeatJob?.cancel()
         }
         heartbeatJob = null
+        isHeartbeatRunning = false
+    }
+
+    /**
+     * Update channel info saat user ganti channel tanpa stop heartbeat.
+     * Heartbeat tetap berjalan; channel baru dikirim segera.
+     */
+    fun updateChannel(channelTitle: String, channelUrl: String) {
+        currentChannelTitle = channelTitle
+        currentChannelUrl = channelUrl
+        sendPresence(status = "online", channelTitle = channelTitle, channelUrl = channelUrl)
     }
 
     /**
@@ -135,7 +160,7 @@ class PresenceManager(private val context: Context) {
     }
 
     /**
-     * Batalkan semua coroutine presence (heartbeat + kiriman async). Panggil dari [onDispose]/[onDestroy].
+     * Batalkan semua coroutine presence. Panggil dari [onDispose]/[onDestroy].
      * Jika [sendOfflinePresence] belum pernah dipanggil, kirim offline dulu (best-effort).
      */
     fun dispose() {
@@ -147,10 +172,6 @@ class PresenceManager(private val context: Context) {
         supervisorJob.cancel()
     }
 
-    /**
-     * Sends presence update to backend.
-     * This is the core method that makes the API call.
-     */
     private fun sendPresence(
         status: String,
         channelTitle: String?,
