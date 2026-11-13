@@ -100,6 +100,82 @@ object LauncherWallpaper {
     }
 
     @JvmStatic
+    fun getBingDate(context: Context): String? {
+        return try {
+            prefs(context).getString(KEY_BING_DATE, null)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @JvmStatic
+    fun clear(context: Context): Boolean {
+        sCachedBitmap = null
+        return try {
+            val f = getFile(context)
+            val ok = !f.exists() || f.delete()
+            if (ok) {
+                try {
+                    prefs(context).edit().putString(KEY_SOURCE, SOURCE_BING).apply()
+                } catch (_: Exception) {}
+                notifyChanged(context)
+            }
+            ok
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @JvmStatic
+    fun save(context: Context, input: InputStream): Boolean {
+        sCachedBitmap = null
+        val ok = saveToFile(context, input, FILE_NAME, markCustom = true)
+        if (ok) {
+            notifyChanged(context)
+        }
+        return ok
+    }
+
+    private fun saveToFile(context: Context, input: InputStream, fileName: String, markCustom: Boolean): Boolean {
+        val out = File(context.filesDir, fileName)
+        val tmp = File(context.filesDir, "$fileName.tmp")
+        try {
+            BufferedOutputStream(FileOutputStream(tmp)).use { bos ->
+                val buf = ByteArray(16 * 1024)
+                var n: Int
+                while (input.read(buf).also { n = it } != -1) {
+                    bos.write(buf, 0, n)
+                }
+                bos.flush()
+            }
+        } catch (_: Exception) {
+            try { tmp.delete() } catch (_: Exception) {}
+            return false
+        }
+
+        try {
+            if (out.exists()) out.delete()
+            if (!tmp.renameTo(out)) {
+                FileInputStream(tmp).use { fis ->
+                    BufferedOutputStream(FileOutputStream(out)).use { bos ->
+                        fis.copyTo(bos)
+                    }
+                }
+                try { tmp.delete() } catch (_: Exception) {}
+            }
+            if (markCustom) {
+                try {
+                    prefs(context).edit().putString(KEY_SOURCE, SOURCE_CUSTOM).apply()
+                } catch (_: Exception) {}
+            }
+            return true
+        } catch (_: Exception) {
+            try { tmp.delete() } catch (_: Exception) {}
+            return false
+        }
+    }
+
+    @JvmStatic
     fun getBingFile(context: Context): File {
         return File(context.filesDir, BING_FILE_NAME)
     }

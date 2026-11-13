@@ -61,6 +61,12 @@
             android:exported="false" />
 
         <activity
+            android:name=".SettingsActivity"
+            android:theme="@style/Theme.MQLTV"
+            android:exported="true"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />
+
+        <activity
             android:name=".ExpiredActivity"
             android:exported="false"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize" />

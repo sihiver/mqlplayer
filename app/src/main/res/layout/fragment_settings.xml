@@ -144,6 +144,8 @@
                     android:textAllCaps="false"
                     android:focusable="true"
                     android:focusableInTouchMode="true"
+                    android:nextFocusDown="@+id/menu_wallpaper"
+                    android:nextFocusRight="@+id/player_mode_auto"
                     android:layout_marginBottom="6dp" />
 
                 <Button
@@ -161,6 +163,9 @@
                     android:textAllCaps="false"
                     android:focusable="true"
                     android:focusableInTouchMode="true"
+                    android:nextFocusUp="@+id/menu_general"
+                    android:nextFocusDown="@+id/menu_vlc"
+                    android:nextFocusRight="@+id/wallpaper_pick_button"
                     android:layout_marginBottom="6dp" />
 
                 <Button
@@ -177,7 +182,10 @@
                     android:paddingEnd="14dp"
                     android:textAllCaps="false"
                     android:focusable="true"
-                    android:focusableInTouchMode="true" />
+                    android:focusableInTouchMode="true"
+                    android:nextFocusUp="@+id/menu_wallpaper"
+                    android:nextFocusDown="@+id/btn_account"
+                    android:nextFocusRight="@+id/vlc_hw_auto" />
 
                 <View
                     android:layout_width="match_parent"
@@ -192,6 +200,22 @@
                     android:layout_marginBottom="10dp" />
 
                 <Button
+                    android:id="@+id/btn_account"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="@drawable/settings_action_bg"
+                    android:textColor="@color/settings_item_text"
+                    android:textAllCaps="false"
+                    android:text="Informasi Akun"
+                    android:textSize="14sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:nextFocusUp="@+id/menu_vlc"
+                    android:nextFocusDown="@+id/btn_check_update"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
                     android:id="@+id/btn_check_update"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
@@ -202,7 +226,8 @@
                     android:textSize="14sp"
                     android:fontFamily="sans-serif-medium"
                     android:focusable="true"
-                    android:focusableInTouchMode="true" />
+                    android:focusableInTouchMode="true"
+                    android:nextFocusUp="@+id/btn_account" />
             </LinearLayout>
 
             <!-- Right Glass Content Pane -->
@@ -212,7 +237,9 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:background="@drawable/glass_panel"
-                android:padding="20dp">
+                android:padding="20dp"
+                android:focusable="false"
+                android:descendantFocusability="afterDescendants">
 
                 <!-- Content: General -->
                 <ScrollView
@@ -222,7 +249,9 @@
                     android:fillViewport="true"
                     android:overScrollMode="never"
                     android:scrollbars="none"
-                    android:visibility="visible">
+                    android:visibility="visible"
+                    android:focusable="false"
+                    android:descendantFocusability="afterDescendants">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -733,7 +762,9 @@
                     android:fillViewport="true"
                     android:overScrollMode="never"
                     android:scrollbars="none"
-                    android:visibility="gone">
+                    android:visibility="gone"
+                    android:focusable="false"
+                    android:descendantFocusability="afterDescendants">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -836,7 +867,9 @@
                     android:fillViewport="true"
                     android:overScrollMode="never"
                     android:scrollbars="none"
-                    android:visibility="gone">
+                    android:visibility="gone"
+                    android:focusable="false"
+                    android:descendantFocusability="afterDescendants">
 
                     <LinearLayout
                         android:layout_width="match_parent"

@@ -88,8 +88,17 @@ class LiveTvFragment : Fragment() {
         time = v.findViewById(R.id.live_tv_time)
         wallpaperBg = v.findViewById(R.id.live_tv_wallpaper)
 
-        v.findViewById<View?>(R.id.live_tv_settings_btn)?.setOnClickListener {
-            startActivity(Intent(requireContext(), AccountActivity::class.java))
+        val settingsBtn = v.findViewById<View?>(R.id.live_tv_settings_btn)
+        settingsBtn?.setOnClickListener {
+            startActivity(Intent(requireContext(), SettingsActivity::class.java))
+        }
+        settingsBtn?.setOnKeyListener { _, keyCode, event ->
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                unlockAndFocusCategory()
+                return@setOnKeyListener true
+            }
+            false
         }
 
         wallpaperBg?.let { wp ->
@@ -124,7 +133,10 @@ class LiveTvFragment : Fragment() {
                 override fun onChildViewAttachedToWindow(view: View) {
                     view.setOnKeyListener { _, keyCode, event ->
                         if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return@setOnKeyListener true
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                            settingsBtn?.requestFocus()
+                            return@setOnKeyListener true
+                        }
                         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                             grid?.layoutManager?.scrollToPosition(0)
                             grid?.post {
@@ -278,18 +290,22 @@ class LiveTvFragment : Fragment() {
     private fun unlockAndFocusCategory() {
         val cl = categoryList ?: return
         cl.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        if (categoryUnlocked) return
         categoryUnlocked = true
 
-        val pos = selectedCategoryPosition
-        if (pos < 0) return
-
+        val pos = selectedCategoryPosition.coerceAtLeast(0)
         cl.scrollToPosition(pos)
-        cl.post {
-            val vh = cl.findViewHolderForAdapterPosition(pos)
-            vh?.itemView?.requestFocus() ?: cl.postDelayed({
-                cl.findViewHolderForAdapterPosition(pos)?.itemView?.requestFocus()
-            }, 40)
+        val target = cl.findViewHolderForAdapterPosition(pos)?.itemView
+            ?: cl.layoutManager?.findViewByPosition(pos)
+            ?: cl.getChildAt(0)
+        if (target != null) {
+            target.requestFocus()
+        } else {
+            cl.postDelayed({
+                val delayedTarget = cl.findViewHolderForAdapterPosition(pos)?.itemView
+                    ?: cl.layoutManager?.findViewByPosition(pos)
+                    ?: cl.getChildAt(0)
+                delayedTarget?.requestFocus()
+            }, 30)
         }
     }
 

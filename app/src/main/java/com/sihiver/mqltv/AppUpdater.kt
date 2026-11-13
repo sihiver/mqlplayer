@@ -45,7 +45,7 @@ object AppUpdater {
         val isForceUpdate: Boolean
     )
 
-    suspend fun checkForUpdate(activity: Activity) {
+    suspend fun checkForUpdate(activity: Activity, manual: Boolean = false) {
         val updateInfo = fetchLatestUpdateInfo(activity)
         if (updateInfo != null) {
             val currentVersion = try {
@@ -64,6 +64,14 @@ object AppUpdater {
                 withContext(Dispatchers.Main) {
                     showUpdateDialog(activity, updateInfo)
                 }
+            } else if (manual) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(activity, "Aplikasi sudah versi terbaru", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else if (manual) {
+            withContext(Dispatchers.Main) {
+                Toast.makeText(activity, "Gagal memeriksa pembaruan", Toast.LENGTH_SHORT).show()
             }
         }
     }

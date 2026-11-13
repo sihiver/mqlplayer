@@ -39,7 +39,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) {
-            startActivity(Intent(this, AccountActivity::class.java))
+            startActivity(Intent(this, SettingsActivity::class.java))
             return true
         }
         return super.onKeyDown(keyCode, event)
