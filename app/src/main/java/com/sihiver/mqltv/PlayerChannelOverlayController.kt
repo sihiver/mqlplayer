@@ -226,6 +226,19 @@ class PlayerChannelOverlayController(
         infoProgress?.progress = 50
     }
 
+    private fun isLocalGroup(group: String?): Boolean {
+        if (group == null) return false
+        val u = group.trim().uppercase(Locale.US)
+        return u == "LOCAL" || u.startsWith("LOCAL ") || u.startsWith("LOCAL|") ||
+                u.contains("|LOCAL") || u.contains("LOCAL|")
+    }
+
+    private fun isSportsGroup(group: String?): Boolean {
+        if (group == null) return false
+        val u = group.trim().uppercase(Locale.US)
+        return u.contains("SPORT") || u.contains("OLAHRAGA")
+    }
+
     private fun loadChannelsAsync() {
         worker.execute {
             var channels = ChannelRepository.getAllChannels()
@@ -235,13 +248,49 @@ class PlayerChannelOverlayController(
             }
             allChannels = channels
 
-            val catMap = LinkedHashMap<String, ArrayList<Channel>>()
-            catMap["Semua Saluran"] = ArrayList(channels)
+            // 1. Sort "Semua Saluran" list to match front page: Local -> Sports -> Rest
+            val allSorted = ArrayList<Channel>(channels.size)
+            val localChannels = ArrayList<Channel>()
+            val sportsChannels = ArrayList<Channel>()
+            val restChannels = ArrayList<Channel>()
+            for (c in channels) {
+                when {
+                    isLocalGroup(c.category) -> localChannels.add(c)
+                    isSportsGroup(c.category) -> sportsChannels.add(c)
+                    else -> restChannels.add(c)
+                }
+            }
+            allSorted.addAll(localChannels)
+            allSorted.addAll(sportsChannels)
+            allSorted.addAll(restChannels)
 
+            // 2. Build categories: Semua Saluran -> Local -> Sports -> Others
+            val rawCategories = LinkedHashMap<String, ArrayList<Channel>>()
             for (c in channels) {
                 val g = c.category.trim().ifBlank { "Lainnya" }
-                val list = catMap.getOrPut(g) { ArrayList() }
-                list.add(c)
+                rawCategories.getOrPut(g) { ArrayList() }.add(c)
+            }
+
+            val catMap = LinkedHashMap<String, ArrayList<Channel>>()
+            catMap["Semua Saluran"] = allSorted
+
+            // Add Local categories first
+            for ((key, list) in rawCategories) {
+                if (isLocalGroup(key)) {
+                    catMap[key] = list
+                }
+            }
+            // Add Sports categories right after Local
+            for ((key, list) in rawCategories) {
+                if (isSportsGroup(key) && !catMap.containsKey(key)) {
+                    catMap[key] = list
+                }
+            }
+            // Add the remaining categories in stable order
+            for ((key, list) in rawCategories) {
+                if (!catMap.containsKey(key)) {
+                    catMap[key] = list
+                }
             }
 
             mainHandler.post {
