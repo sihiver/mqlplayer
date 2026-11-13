@@ -122,6 +122,8 @@
                 android:focusable="true"
                 android:focusableInTouchMode="true"
                 android:nextFocusDown="@+id/live_tv_categories"
+                android:nextFocusUp="@+id/live_tv_settings_btn"
+                android:nextFocusRight="@+id/live_tv_settings_btn"
                 android:contentDescription="Pengaturan" />
         </LinearLayout>
 

@@ -57,6 +57,8 @@ class LiveTvFragment : Fragment() {
     private var selectedCategoryPosition = 0
     private var lastFocusedGridPosition = 0
     private var categoryUnlocked = false
+    private var pendingGridFocusPos = RecyclerView.NO_POSITION
+    private var pendingGridFocusRunnable: Runnable? = null
 
     private val categoryKeys = ArrayList<String>()
     private val categoryLabels = ArrayList<String>()
@@ -157,6 +159,8 @@ class LiveTvFragment : Fragment() {
         grid?.apply {
             layoutManager = GridLayoutManager(context, 6)
             setHasFixedSize(false)
+            setItemViewCacheSize(24)
+            clipToPadding = false
             val d = dpToPx(v)
             addItemDecoration(GridSpacingItemDecoration(d, d, d))
             preserveFocusAfterLayout = true
@@ -174,13 +178,38 @@ class LiveTvFragment : Fragment() {
                 override fun onChildViewAttachedToWindow(view: View) {
                     view.setOnKeyListener { v1, keyCode, event ->
                         if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                            val lm = grid?.layoutManager as? GridLayoutManager ?: return@setOnKeyListener false
-                            val spanCount = Math.max(1, lm.spanCount)
-                            val pos = grid?.getChildAdapterPosition(v1) ?: RecyclerView.NO_POSITION
-                            if (pos != RecyclerView.NO_POSITION && pos < spanCount) {
-                                unlockAndFocusCategory()
+                        val lm = grid?.layoutManager as? GridLayoutManager ?: return@setOnKeyListener false
+                        val spanCount = Math.max(1, lm.spanCount)
+                        val pos = grid?.getChildAdapterPosition(v1) ?: RecyclerView.NO_POSITION
+                        if (pos == RecyclerView.NO_POSITION) return@setOnKeyListener false
+                        val count = gridAdapter?.itemCount ?: 0
+
+                        when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (pos < spanCount) {
+                                    unlockAndFocusCategory()
+                                    return@setOnKeyListener true
+                                } else {
+                                    navigateGrid(pos, -spanCount)
+                                    return@setOnKeyListener true
+                                }
+                            }
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                val target = pos + spanCount
+                                if (target < count) {
+                                    navigateGrid(pos, spanCount)
+                                }
                                 return@setOnKeyListener true
+                            }
+                            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                if (pos % spanCount == 0) {
+                                    return@setOnKeyListener true
+                                }
+                            }
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                if (pos % spanCount == spanCount - 1 || pos + 1 >= count) {
+                                    return@setOnKeyListener true
+                                }
                             }
                         }
                         false
@@ -319,6 +348,41 @@ class LiveTvFragment : Fragment() {
         }
     }
 
+    private fun navigateGrid(fromPos: Int, delta: Int): Boolean {
+        val g = grid ?: return false
+        val count = gridAdapter?.itemCount ?: 0
+        if (count <= 0) return false
+        val target = (fromPos + delta).coerceIn(0, count - 1)
+
+        pendingGridFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingGridFocusPos = target
+
+        val vh = g.findViewHolderForAdapterPosition(target)
+        if (vh?.itemView != null && vh.itemView.requestFocus()) {
+            pendingGridFocusPos = RecyclerView.NO_POSITION
+            return true
+        }
+
+        g.scrollToPosition(target)
+        val r = Runnable {
+            if (pendingGridFocusPos != target) return@Runnable
+            val targetVh = g.findViewHolderForAdapterPosition(target)
+            if (targetVh?.itemView != null && targetVh.itemView.requestFocus()) {
+                pendingGridFocusPos = RecyclerView.NO_POSITION
+            } else {
+                g.postDelayed({
+                    if (pendingGridFocusPos == target) {
+                        g.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
+                        pendingGridFocusPos = RecyclerView.NO_POSITION
+                    }
+                }, 30)
+            }
+        }
+        pendingGridFocusRunnable = r
+        g.post(r)
+        return true
+    }
+
     private fun lockCategoryFocus() {
         categoryUnlocked = false
         categoryList?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -432,6 +496,8 @@ class LiveTvFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         mainHandler.removeCallbacks(timeTicker)
+        pendingGridFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingGridFocusRunnable = null
         title = null
         countText = null
         time = null
