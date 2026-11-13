@@ -47,6 +47,16 @@ class MainActivity : FragmentActivity() {
         }, 120)
     }
 
+    override fun onResume() {
+        super.onResume()
+        window.decorView.postDelayed({
+            if (currentFocus == null) {
+                val frag = supportFragmentManager.findFragmentById(R.id.content_container) as? LiveTvFragment
+                frag?.restoreFocus()
+            }
+        }, 120)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) {
             startActivity(Intent(this, SettingsActivity::class.java))
