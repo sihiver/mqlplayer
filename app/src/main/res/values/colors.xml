@@ -1,0 +1,15 @@
+<resources>
+    <color name="mql_bg">#0B0F14</color>
+    <color name="mql_panel">#121823</color>
+    <color name="mql_panel_focused">#1A2230</color>
+    <color name="mql_text_primary">#FFFFFF</color>
+    <color name="mql_text_secondary">#B7C0CC</color>
+    <!-- Focus / accent color (matches launcher focus image) -->
+    <color name="mql_accent">#FF6A2A</color>
+    <color name="mql_accent_20">#33FF6A2A</color>
+    <color name="mql_focus">#FF6A2A</color>
+
+    <!-- Login screen (used by activity_login.xml) -->
+    <color name="login_button_text">#FFFFFF</color>
+    <color name="login_button_bg_pressed">#CCFF6A2A</color>
+</resources>

@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:gravity="center_horizontal"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:clickable="true"
+    android:longClickable="true"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:descendantFocusability="blocksDescendants">
+
+    <!-- 16:9 Card Tile -->
+    <com.mqltv.RatioFrameLayout
+        android:id="@+id/launcher_app_tile"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToOutline="true">
+
+        <ImageView
+            android:id="@+id/launcher_app_banner"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:visibility="gone"
+            android:clipToOutline="true"
+            android:contentDescription="Banner" />
+
+        <!-- Row 1 horizontal content (for Live TV or cards with subtitle) -->
+        <LinearLayout
+            android:id="@+id/launcher_app_content"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp">
+
+            <ImageView
+                android:id="@+id/launcher_app_icon"
+                android:layout_width="58dp"
+                android:layout_height="58dp"
+                android:scaleType="fitCenter"
+                android:contentDescription="App" />
+
+            <LinearLayout
+                android:id="@+id/launcher_app_text_group"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/launcher_app_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/mql_text_primary"
+                    android:textSize="20sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/launcher_app_subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="#B0C0D4"
+                    android:textSize="13sp" />
+
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Row 2+ Centered Icon (for apps without banner) -->
+        <ImageView
+            android:id="@+id/launcher_app_center_icon"
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:layout_gravity="center"
+            android:scaleType="fitCenter"
+            android:visibility="gone"
+            android:contentDescription="App Icon" />
+
+    </com.mqltv.RatioFrameLayout>
+
+    <!-- Row 2+ Centered Bottom Title (smaller font, centered directly under app card) -->
+    <TextView
+        android:id="@+id/launcher_app_bottom_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:textAlignment="center"
+        android:maxLines="1"
+        android:ellipsize="marquee"
+        android:marqueeRepeatLimit="marquee_forever"
+        android:singleLine="true"
+        android:textSize="15sp"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="#FFFFFFFF"
+        android:visibility="gone" />
+
+</LinearLayout>

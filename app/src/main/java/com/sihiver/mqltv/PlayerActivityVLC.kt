@@ -18,25 +18,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.repository.AuthRepository
@@ -65,12 +46,9 @@ class PlayerActivityVLC : ComponentActivity() {
     private var vlcPlayer: MediaPlayer? = null
     private lateinit var videoLayout: VLCVideoLayout
     private var channelId: Int = -1
+    private var overlayController: PlayerChannelOverlayController? = null
 
-    private val currentChannelName = mutableStateOf("")
-    private val numericInputDisplay = mutableStateOf("")
-    private val isBuffering = mutableStateOf(true)
-    private val bufferingPercent = mutableStateOf(0f)
-    private val isVideoReady = mutableStateOf(false)
+    private var isVideoReady = false
     private var savedAudioTrack: Int = -1
     private var pendingPlay = false
     private var isChangingChannel = false
@@ -321,9 +299,6 @@ class PlayerActivityVLC : ComponentActivity() {
 
         lastNumericDigitAtMs = SystemClock.elapsedRealtime()
 
-        // Show typed number
-        numericInputDisplay.value = typed.toString()
-
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = Runnable {
             commitNumericChannelSelection()
@@ -334,7 +309,6 @@ class PlayerActivityVLC : ComponentActivity() {
     private fun commitNumericChannelSelection() {
         val typed = numericChannelInput.toString().toIntOrNull()
         numericChannelInput.setLength(0)
-        numericInputDisplay.value = ""
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = null
 
@@ -393,7 +367,6 @@ class PlayerActivityVLC : ComponentActivity() {
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = null
         numericChannelInput.setLength(0)
-        numericInputDisplay.value = ""
         stopIdleCloseWatcher()
         stopExpiryWatcher()
         super.onPause()
@@ -590,19 +563,12 @@ class PlayerActivityVLC : ComponentActivity() {
         rootLayout.addView(videoLayout)
         
         videoLayout.setOnClickListener {
-            openChannelList()
+            overlayController?.show()
         }
         
-        val overlayComposeView = ComposeView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setContent {
-                PlayerOverlayUi()
-            }
+        overlayController = PlayerChannelOverlayController(this, rootLayout) { channel ->
+            playChannel(channel)
         }
-        rootLayout.addView(overlayComposeView)
         
         setContentView(rootLayout)
         
@@ -665,7 +631,7 @@ class PlayerActivityVLC : ComponentActivity() {
             val resolved = DrmPlaybackHelper.resolveChannelForPlayback(ch)
             
             Log.d("PlayerActivityVLC", "Playing: ${resolved.name}, URL: ${resolved.url}")
-            currentChannelName.value = resolved.name
+            overlayController?.setCurrentChannelId(resolved.id)
 
             // Semua jalur putar (grid, overlay, nomor, CH±) lewat initializePlayer
             ChannelRepository.addToRecentlyWatched(this, resolved.id)
@@ -705,35 +671,23 @@ class PlayerActivityVLC : ComponentActivity() {
                     when (event.type) {
                         MediaPlayer.Event.Playing -> {
                             Log.d("PlayerActivityVLC", "Event: Playing")
-                            bufferingPercent.value = 100f
-                            // Start heartbeat when playback is playing
                             presenceManager.startHeartbeat()
                         }
                         MediaPlayer.Event.Paused -> {
                             Log.d("PlayerActivityVLC", "Event: Paused")
                         }
                         MediaPlayer.Event.Buffering -> {
-                            val percent = event.buffering
-                            bufferingPercent.value = percent
-                            if (percent >= 95f) {
-                                isBuffering.value = false
-                            }
+                            // No spinner needed
                         }
                         MediaPlayer.Event.Opening -> {
                             Log.d("PlayerActivityVLC", "Event: Opening")
-                            isBuffering.value = true
-                            bufferingPercent.value = 0f
                         }
                         MediaPlayer.Event.Stopped -> {
                             Log.d("PlayerActivityVLC", "Event: Stopped")
-                            isBuffering.value = false
-                            // Stop heartbeat when playback stops
                             presenceManager.stopHeartbeat()
                         }
                         MediaPlayer.Event.EndReached -> {
                             Log.d("PlayerActivityVLC", "Event: EndReached")
-                            isBuffering.value = false
-                            // Stop heartbeat when playback ends
                             presenceManager.stopHeartbeat()
                         }
                         MediaPlayer.Event.Vout -> {
@@ -759,28 +713,21 @@ class PlayerActivityVLC : ComponentActivity() {
                                 if (vw > 0 && vh > 0) {
                                     applyAspectRatioSetting(vlcPlayer, settings.aspectRatio, vw, vh)
                                 }
-                                if (!isVideoReady.value) {
-                                    isVideoReady.value = true
+                                if (!isVideoReady) {
+                                    isVideoReady = true
                                     Log.d("PlayerActivityVLC", "Video ready (${if (forceSoftwareDecoder) "SW" else "HW"})")
-                                    isBuffering.value = false
                                 }
-                            } else if (event.voutCount == 0 && isVideoReady.value && !forceSoftwareDecoder) {
+                            } else if (event.voutCount == 0 && isVideoReady && !forceSoftwareDecoder) {
                                 // HW decoder (misal AV1 MediaCodec) kehilangan output vout saat playback -> otomatis ke SW
                                 Log.w("PlayerActivityVLC", "HW decoder lost video output (vout=0) — switching to SW decoder")
                                 fallbackToSoftwareDecoder()
                             }
                         }
                         MediaPlayer.Event.TimeChanged -> {
-                            // TimeChanged berarti video sudah jalan
-                            // Tapi hanya hide buffering jika video sudah ready
-                            if (isBuffering.value && isVideoReady.value) {
-                                isBuffering.value = false
-                            }
+                            // Video is playing
                         }
                         MediaPlayer.Event.EncounteredError -> {
                             Log.e("PlayerActivityVLC", "Event: Error")
-                            isBuffering.value = false
-                            // Stop heartbeat on error
                             presenceManager.stopHeartbeat()
                             if (!forceSoftwareDecoder) {
                                 fallbackToSoftwareDecoder()
@@ -838,7 +785,7 @@ class PlayerActivityVLC : ComponentActivity() {
             media.release()
 
             // Reset video ready state
-            isVideoReady.value = false
+            isVideoReady = false
             pendingPlay = false
 
             // Langsung play dengan volume normal
@@ -854,7 +801,7 @@ class PlayerActivityVLC : ComponentActivity() {
                 hwFallbackJob?.cancel()
                 hwFallbackJob = lifecycleScope.launch {
                     delay(4_000L)
-                    if (!isVideoReady.value) {
+                    if (!isVideoReady) {
                         Log.w("PlayerActivityVLC", "HW decoder timeout — falling back to SW decoder")
                         fallbackToSoftwareDecoder()
                     }
@@ -935,16 +882,13 @@ class PlayerActivityVLC : ComponentActivity() {
         }
         isChangingChannel = true
         
-        // Set buffering state dan reset video ready
-        isBuffering.value = true
-        bufferingPercent.value = 0f
-        isVideoReady.value = false
+        isVideoReady = false
         savedAudioTrack = -1
         pendingPlay = false
         
         // Update channel info
         channelId = ch.id
-        currentChannelName.value = ch.name
+        overlayController?.setCurrentChannelId(ch.id)
         
         // Di VLC 3.7.5+, re-attach ke SurfaceView yang sama bisa menyebabkan error 
         // "connect: already connected (cur=1 req=2)" jika detach sebelumnya belum selesai di level BufferQueue.
@@ -979,7 +923,7 @@ class PlayerActivityVLC : ComponentActivity() {
                     hwFallbackJob?.cancel()
                     hwFallbackJob = lifecycleScope.launch {
                         delay(4_000L)
-                        if (!isVideoReady.value) {
+                        if (!isVideoReady) {
                             Log.w("PlayerActivityVLC", "HW decoder timeout (swap) — falling back to SW decoder")
                             forceSoftwareDecoder = true
                             // Reinisialisasi penuh karena ganti codec engine
@@ -1057,16 +1001,13 @@ class PlayerActivityVLC : ComponentActivity() {
         }
         isChangingChannel = true
         
-        // Set buffering state dan reset video ready
-        isBuffering.value = true
-        bufferingPercent.value = 0f
-        isVideoReady.value = false
+        isVideoReady = false
         savedAudioTrack = -1
         pendingPlay = false
         
         // Update channel info
         channelId = ch.id
-        currentChannelName.value = ch.name
+        overlayController?.setCurrentChannelId(ch.id)
         
         // Release SYNCHRONOUSLY di main thread
         try {
@@ -1096,6 +1037,10 @@ class PlayerActivityVLC : ComponentActivity() {
     }
     
     private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
+        if (overlayController?.dispatchKeyEvent(event) == true) {
+            return true
+        }
+
         val keyCode = event.keyCode
 
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -1119,7 +1064,7 @@ class PlayerActivityVLC : ComponentActivity() {
                     if (numericChannelInput.isNotEmpty()) {
                         commitNumericChannelSelection()
                     } else {
-                        openChannelList()
+                        overlayController?.show()
                     }
                 }
                 return true
@@ -1155,45 +1100,5 @@ class PlayerActivityVLC : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         // Handled by dispatchKeyEvent
         return super.onKeyDown(keyCode, event)
-    }
-
-    @Composable
-    private fun PlayerOverlayUi() {
-        // Buffering indicator
-        if (isBuffering.value) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(64.dp),
-                    color = Color.White,
-                    strokeWidth = 4.dp
-                )
-            }
-        }
-
-        // Numeric input display
-        val display = numericInputDisplay.value
-        if (display.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                contentAlignment = Alignment.TopEnd
-            ) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = display,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                        fontSize = 24.sp
-                    )
-                }
-            }
-        }
     }
 }

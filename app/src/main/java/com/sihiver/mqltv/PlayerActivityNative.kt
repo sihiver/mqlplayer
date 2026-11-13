@@ -6,51 +6,28 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
-import com.sihiver.mqltv.ui.theme.MQLTVTheme
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import androidx.core.net.toUri
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class PlayerActivityNative : ComponentActivity() {
@@ -62,10 +39,10 @@ class PlayerActivityNative : ComponentActivity() {
     private var videoView: ResizableVideoView? = null
     private var fallbackStarted = false
     private lateinit var presenceManager: PresenceManager
+    private var overlayController: PlayerChannelOverlayController? = null
 
     private var channelId: Int = -1
-    private val currentChannelIndex = mutableIntStateOf(0)
-    private val numericInputDisplay = mutableStateOf("")
+    private var currentChannelIndex: Int = 0
     private val uiHandler = Handler(Looper.getMainLooper())
 
     private val numericChannelInput = StringBuilder()
@@ -83,8 +60,7 @@ class PlayerActivityNative : ComponentActivity() {
     private fun startFallbackPlayer(channelId: Int) {
         if (fallbackStarted) return
         fallbackStarted = true
-        
-        // Send offline before switching players
+
         presenceManager.sendOfflinePresence()
 
         Toast.makeText(
@@ -103,7 +79,7 @@ class PlayerActivityNative : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+
         val baseCallback = window.callback
         window.callback = object : Window.Callback by baseCallback {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -111,26 +87,23 @@ class PlayerActivityNative : ComponentActivity() {
             }
         }
 
-        // Initialize presence manager
         presenceManager = PresenceManager(this)
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        // Hide system UI (StatusBar & NavigationBar) for immersive experience
         try {
             val isTvDevice = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = if (isTvDevice) {
-                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             } else {
-                // On mobile, keep navigation bar visible so BACK works.
-                android.view.View.SYSTEM_UI_FLAG_VISIBLE
+                View.SYSTEM_UI_FLAG_VISIBLE
             }
         } catch (e: Exception) {
             android.util.Log.w("PlayerActivityNative", "Failed to hide system UI: ${e.message}")
@@ -157,6 +130,12 @@ class PlayerActivityNative : ComponentActivity() {
             return
         }
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                closePlayerAndFinish("back")
+            }
+        })
+
         channelListLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK && result.data != null) {
                 val selectedId = result.data?.getIntExtra(ChannelListActivity.EXTRA_SELECTED_CHANNEL_ID, -1) ?: -1
@@ -169,6 +148,36 @@ class PlayerActivityNative : ComponentActivity() {
                 }
             }
         }
+
+        val rootLayout = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(android.graphics.Color.BLACK)
+        }
+
+        val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
+        val aspectSetting = prefs.getString("aspect_ratio", "Fit") ?: "Fit"
+
+        val vv = ResizableVideoView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            resizeMode = aspectSetting
+            setOnClickListener {
+                overlayController?.show()
+            }
+        }
+        videoView = vv
+        rootLayout.addView(vv)
+
+        overlayController = PlayerChannelOverlayController(this, rootLayout) { channel ->
+            playChannelDirect(channel)
+        }
+
+        setContentView(rootLayout)
 
         lifecycleScope.launch {
             ChannelRepository.loadChannels(this@PlayerActivityNative)
@@ -192,16 +201,15 @@ class PlayerActivityNative : ComponentActivity() {
                 return@launch
             }
 
-            currentChannelIndex.intValue = ChannelRepository.getChannelsOrderedForActiveLiveTab(this@PlayerActivityNative, channelId)
+            currentChannelIndex = ChannelRepository.getChannelsOrderedForActiveLiveTab(this@PlayerActivityNative, channelId)
                 .indexOfFirst { it.id == channelId }
                 .coerceAtLeast(0)
-            
-            // Send online presence
+
+            overlayController?.setCurrentChannelId(channelId)
+
             presenceManager.sendOnlinePresence(resolvedChannel.name, resolvedChannel.url)
-            // Start heartbeat for native player
             presenceManager.startHeartbeat()
 
-            // Extra safety: probe expiry in background (same behavior as other players)
             launch {
                 try {
                     if (AuthRepository.probeExpiredFromPlaylistUrl(this@PlayerActivityNative) ||
@@ -214,86 +222,42 @@ class PlayerActivityNative : ComponentActivity() {
                 }
             }
 
-            setContent {
-            MQLTVTheme {
-                val isBuffering = remember { mutableStateOf(true) }
-
-                BackHandler {
-                    closePlayerAndFinish("back")
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val prefs = remember { getSharedPreferences("video_settings", MODE_PRIVATE) }
-                    val aspectSetting = remember { prefs.getString("aspect_ratio", "Fit") ?: "Fit" }
-
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { context ->
-                            ResizableVideoView(context).also { vv ->
-                                videoView = vv
-                                vv.resizeMode = aspectSetting
-                                vv.setOnClickListener {
-                                    openChannelList()
-                                }
-                                vv.post {
-                                    runCatching {
-                                        val headers = DrmPlaybackHelper.parseStreamHeaders(resolvedChannel.drmLicenseUrl)
-                                        if (headers.isNotEmpty()) {
-                                            vv.setVideoURI(streamUrl.toUri(), headers)
-                                        } else {
-                                            vv.setVideoURI(streamUrl.toUri())
-                                        }
-                                    }.onFailure {
-                                        isBuffering.value = false
-                                        Toast.makeText(
-                                            this@PlayerActivityNative,
-                                            "Native player error",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                }
-                                vv.setOnPreparedListener { mp ->
-                                    isBuffering.value = false
-                                    mp.isLooping = false
-                                    vv.setVideoSize(mp.videoWidth, mp.videoHeight)
-                                    if (!vv.isPlaying) {
-                                        vv.start()
-                                    }
-                                }
-                                vv.setOnErrorListener { _, _, _ ->
-                                    isBuffering.value = false
-                                    android.util.Log.w(
-                                        "PlayerActivityNative",
-                                        "Native player error, falling back to ExoPlayer"
-                                    )
-                                    startFallbackPlayer(channelId)
-                                    true
-                                }
-                                vv.setOnInfoListener { _, what, _ ->
-                                    // 701/702 buffering start/end
-                                    if (what == 701) isBuffering.value = true
-                                    if (what == 702) isBuffering.value = false
-                                    false
-                                }
-                            }
-                        },
-                        update = {
-                            // no-op
-                        },
-                    )
-
-                    if (isBuffering.value) {
-                        CircularProgressIndicator()
+            vv.post {
+                runCatching {
+                    val headers = DrmPlaybackHelper.parseStreamHeaders(resolvedChannel.drmLicenseUrl)
+                    if (headers.isNotEmpty()) {
+                        vv.setVideoURI(streamUrl.toUri(), headers)
+                    } else {
+                        vv.setVideoURI(streamUrl.toUri())
                     }
-
-                    TopRightChannelOverlay()
+                }.onFailure {
+                    Toast.makeText(
+                        this@PlayerActivityNative,
+                        "Native player error",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
+
+            vv.setOnPreparedListener { mp ->
+                mp.isLooping = false
+                vv.setVideoSize(mp.videoWidth, mp.videoHeight)
+                if (!vv.isPlaying) {
+                    vv.start()
+                }
+            }
+
+            vv.setOnErrorListener { _, _, _ ->
+                android.util.Log.w(
+                    "PlayerActivityNative",
+                    "Native player error, falling back to ExoPlayer"
+                )
+                startFallbackPlayer(channelId)
+                true
+            }
+
+            vv.setOnInfoListener { _, _, _ ->
+                false
             }
         }
     }
@@ -304,6 +268,10 @@ class PlayerActivityNative : ComponentActivity() {
     }
 
     private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
+        if (overlayController?.dispatchKeyEvent(event) == true) {
+            return true
+        }
+
         val keyCode = event.keyCode
 
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -314,7 +282,6 @@ class PlayerActivityNative : ComponentActivity() {
             }
         }
 
-        // Consume both DOWN and UP for OK/ENTER/MENU so we don't double-trigger.
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
@@ -323,11 +290,10 @@ class PlayerActivityNative : ComponentActivity() {
             KeyEvent.KEYCODE_MENU,
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    // If user is typing a number, confirm it instead of opening list.
                     if (numericChannelInput.isNotEmpty()) {
                         commitNumericChannelSelection()
                     } else {
-                        openChannelList()
+                        overlayController?.show()
                     }
                 }
                 return true
@@ -353,7 +319,7 @@ class PlayerActivityNative : ComponentActivity() {
     private fun switchToNextChannel(previous: Boolean) {
         val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
         if (channels.isEmpty()) return
-        
+
         var currentIndex = channels.indexOfFirst { it.id == channelId }
         var activeChannels = channels
         if (currentIndex == -1) {
@@ -361,17 +327,19 @@ class PlayerActivityNative : ComponentActivity() {
             currentIndex = activeChannels.indexOfFirst { it.id == channelId }
         }
         if (currentIndex == -1) return
-        
+
         val newIndex = if (previous) {
             if (currentIndex > 0) currentIndex - 1 else activeChannels.size - 1
         } else {
             if (currentIndex < activeChannels.size - 1) currentIndex + 1 else 0
         }
-        
+
         playChannelDirect(activeChannels[newIndex])
     }
 
     private fun playChannelDirect(channel: Channel) {
+        channelId = channel.id
+        overlayController?.setCurrentChannelId(channel.id)
         val intent = Intent(this, PlayerActivityNative::class.java).apply {
             putExtra("CHANNEL_ID", channel.id)
         }
@@ -381,26 +349,16 @@ class PlayerActivityNative : ComponentActivity() {
 
     private fun digitFromKeyCode(keyCode: Int): Int? {
         return when (keyCode) {
-            KeyEvent.KEYCODE_0 -> 0
-            KeyEvent.KEYCODE_1 -> 1
-            KeyEvent.KEYCODE_2 -> 2
-            KeyEvent.KEYCODE_3 -> 3
-            KeyEvent.KEYCODE_4 -> 4
-            KeyEvent.KEYCODE_5 -> 5
-            KeyEvent.KEYCODE_6 -> 6
-            KeyEvent.KEYCODE_7 -> 7
-            KeyEvent.KEYCODE_8 -> 8
-            KeyEvent.KEYCODE_9 -> 9
-            KeyEvent.KEYCODE_NUMPAD_0 -> 0
-            KeyEvent.KEYCODE_NUMPAD_1 -> 1
-            KeyEvent.KEYCODE_NUMPAD_2 -> 2
-            KeyEvent.KEYCODE_NUMPAD_3 -> 3
-            KeyEvent.KEYCODE_NUMPAD_4 -> 4
-            KeyEvent.KEYCODE_NUMPAD_5 -> 5
-            KeyEvent.KEYCODE_NUMPAD_6 -> 6
-            KeyEvent.KEYCODE_NUMPAD_7 -> 7
-            KeyEvent.KEYCODE_NUMPAD_8 -> 8
-            KeyEvent.KEYCODE_NUMPAD_9 -> 9
+            KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> 0
+            KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> 1
+            KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> 2
+            KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> 3
+            KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> 4
+            KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> 5
+            KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> 6
+            KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> 7
+            KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> 8
+            KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> 9
             else -> null
         }
     }
@@ -412,9 +370,6 @@ class PlayerActivityNative : ComponentActivity() {
         numericChannelInput.append(digit)
         val typed = numericChannelInput.toString().toIntOrNull() ?: return
 
-        // Show typed number
-        numericInputDisplay.value = typed.toString()
-
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = Runnable {
             commitNumericChannelSelection()
@@ -425,7 +380,6 @@ class PlayerActivityNative : ComponentActivity() {
     private fun commitNumericChannelSelection() {
         val typed = numericChannelInput.toString().toIntOrNull()
         numericChannelInput.setLength(0)
-        numericInputDisplay.value = ""
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = null
 
@@ -444,57 +398,6 @@ class PlayerActivityNative : ComponentActivity() {
         playChannelDirect(target)
     }
 
-    @Composable
-    private fun TopRightChannelOverlay() {
-        val typedDisplay = numericInputDisplay.value
-        val idx = currentChannelIndex.intValue
-        
-        var showChannelNumber by remember { mutableStateOf(false) }
-        
-        LaunchedEffect(idx) {
-            showChannelNumber = true
-            delay(4000)
-            showChannelNumber = false
-        }
-        
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.TopEnd
-        ) {
-            if (typedDisplay.isNotEmpty()) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = typedDisplay,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                        fontSize = 24.sp
-                    )
-                }
-            } else if (showChannelNumber && idx >= 0) {
-                Text(
-                    text = (idx + 1).toString(),
-                    color = Color.White,
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        recreate()
-    }
-
     override fun onResume() {
         super.onResume()
         startIdleCloseWatcher()
@@ -504,7 +407,6 @@ class PlayerActivityNative : ComponentActivity() {
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = null
         numericChannelInput.setLength(0)
-        numericInputDisplay.value = ""
         stopIdleCloseWatcher()
         super.onPause()
     }
@@ -522,14 +424,12 @@ class PlayerActivityNative : ComponentActivity() {
             return minutes.toLong() * 60L * 1000L
         }
 
-        // Backward compat
         val hours = prefs.getInt("idle_close_hours", -1)
         if (hours >= 0) {
             if (hours <= 0) return 0L
             return hours.toLong() * 60L * 60L * 1000L
         }
 
-        // Default to 1 hour (60 minutes) if not set
         return 60L * 60L * 1000L
     }
 
@@ -577,7 +477,6 @@ class PlayerActivityNative : ComponentActivity() {
     }
 
     private fun showIdleConfirmationDialog() {
-        // Stop watcher first so we don't trigger multiple dialogs
         stopIdleCloseWatcher()
 
         var countdownSeconds = 60
@@ -628,14 +527,12 @@ class PlayerActivityNative : ComponentActivity() {
         isClosingPlayer = true
 
         android.util.Log.d("PlayerActivityNative", "Closing player & finishing (reason=$reason)")
-        
-        // Send offline presence
+
         presenceManager.sendOfflinePresence()
-        
+
         try {
             stopIdleCloseWatcher()
         } catch (_: Exception) {
-            // Ignore
         }
 
         runCatching {
@@ -648,7 +545,6 @@ class PlayerActivityNative : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Ensure everything is closed if onStop is hit without back
         closePlayerAndFinish("stop")
     }
 
@@ -663,7 +559,7 @@ class PlayerActivityNative : ComponentActivity() {
 }
 
 class ResizableVideoView(context: android.content.Context) : android.widget.VideoView(context) {
-    var resizeMode: String = "Fit" // "Fit", "Fill", "Zoom", "16:9", "4:3"
+    var resizeMode: String = "Fit"
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
 
@@ -676,7 +572,7 @@ class ResizableVideoView(context: android.content.Context) : android.widget.Vide
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = getDefaultSize(videoWidth, widthMeasureSpec)
         val height = getDefaultSize(videoHeight, heightMeasureSpec)
-        
+
         if (videoWidth > 0 && videoHeight > 0) {
             val widthSpecSize = MeasureSpec.getSize(widthMeasureSpec)
             val heightSpecSize = MeasureSpec.getSize(heightMeasureSpec)
@@ -723,7 +619,6 @@ class ResizableVideoView(context: android.content.Context) : android.widget.Vide
                     return
                 }
                 else -> {
-                    // Fit (default aspect-ratio preserving behavior)
                     super.onMeasure(widthMeasureSpec, heightMeasureSpec)
                     return
                 }

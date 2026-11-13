@@ -1,0 +1,468 @@
+package com.sihiver.mqltv
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import coil.load
+import com.sihiver.mqltv.model.Channel
+import com.sihiver.mqltv.repository.ChannelRepository
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.LinkedHashMap
+import java.util.Locale
+import java.util.concurrent.Executors
+
+class PlayerChannelOverlayController(
+    private val activity: Activity,
+    private val rootLayout: ViewGroup,
+    private val launcher: PlayerLauncher
+) {
+
+    fun interface PlayerLauncher {
+        fun play(channel: Channel)
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+
+    private var root: FrameLayout? = null
+    private var scrim: View? = null
+    private var panel: View? = null
+    private var infoCard: View? = null
+    private var header: View? = null
+    private var categoryText: TextView? = null
+    private var list: RecyclerView? = null
+
+    private var infoLogoImg: ImageView? = null
+    private var infoLogoText: TextView? = null
+    private var infoNumber: TextView? = null
+    private var infoTitle: TextView? = null
+    private var infoProgress: ProgressBar? = null
+    private var infoNowTime: TextView? = null
+    private var infoNowTitle: TextView? = null
+    private var infoNextTime: TextView? = null
+    private var infoNextTitle: TextView? = null
+
+    private var typedNumberView: TextView? = null
+
+    private val adapter = ChannelAdapter()
+
+    @Volatile
+    private var allChannels: List<Channel> = emptyList()
+    private val categories = ArrayList<String>()
+    private val byCategory = LinkedHashMap<String, ArrayList<Channel>>()
+    private var categoryIndex = 0
+
+    private var currentId = 0
+    private val numberBuffer = StringBuilder(4)
+    private val hideInfoRunnable = Runnable { hideInfo() }
+    private val commitNumberRunnable = Runnable { commitPendingChannelNumber() }
+    private val hideNumberRunnable = Runnable { hideTypedNumber() }
+
+    init {
+        val overlayView = LayoutInflater.from(activity).inflate(
+            R.layout.view_player_channel_overlay,
+            rootLayout,
+            false
+        )
+        rootLayout.addView(overlayView)
+
+        root = overlayView.findViewById(R.id.player_channel_overlay_root)
+        scrim = overlayView.findViewById(R.id.player_channel_overlay_scrim)
+        panel = overlayView.findViewById(R.id.player_channel_overlay_panel)
+        infoCard = overlayView.findViewById(R.id.player_channel_overlay_info)
+        header = overlayView.findViewById(R.id.player_channel_overlay_header)
+        categoryText = overlayView.findViewById(R.id.player_channel_overlay_category)
+        list = overlayView.findViewById(R.id.player_channel_overlay_list)
+
+        val infoLogo: View? = overlayView.findViewById(R.id.player_channel_overlay_info_logo)
+        if (infoLogo != null) {
+            infoLogoImg = infoLogo.findViewById(R.id.player_channel_overlay_info_logo_img)
+            infoLogoText = infoLogo.findViewById(R.id.player_channel_overlay_info_logo_text)
+        }
+        infoNumber = overlayView.findViewById(R.id.player_channel_overlay_info_number)
+        infoTitle = overlayView.findViewById(R.id.player_channel_overlay_info_title)
+        infoProgress = overlayView.findViewById(R.id.player_channel_overlay_info_progress)
+        infoNowTime = overlayView.findViewById(R.id.player_channel_overlay_info_now_time)
+        infoNowTitle = overlayView.findViewById(R.id.player_channel_overlay_info_now_title)
+        infoNextTime = overlayView.findViewById(R.id.player_channel_overlay_info_next_time)
+        infoNextTitle = overlayView.findViewById(R.id.player_channel_overlay_info_next_title)
+
+        typedNumberView = overlayView.findViewById(R.id.player_overlay_typed_number)
+
+        list?.apply {
+            layoutManager = LinearLayoutManager(activity, LinearLayoutManager.VERTICAL, false)
+            adapter = this@PlayerChannelOverlayController.adapter
+            setHasFixedSize(false)
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+
+        overlayView.findViewById<View?>(R.id.player_channel_overlay_arrow_left)?.setOnClickListener { prevCategory() }
+        overlayView.findViewById<View?>(R.id.player_channel_overlay_arrow_right)?.setOnClickListener { nextCategory() }
+
+        root?.setOnClickListener { hide() }
+        scrim?.setOnClickListener { hide() }
+
+        adapter.listener = object : ChannelAdapter.Listener {
+            override fun onChannelFocused(c: Channel, absoluteIndex: Int) {
+                bindInfo(c, absoluteIndex)
+            }
+
+            override fun onChannelClicked(c: Channel) {
+                playChannelIfChanged(c)
+                hide()
+            }
+        }
+
+        loadChannelsAsync()
+    }
+
+    fun setCurrentChannelId(id: Int) {
+        currentId = id
+        adapter.currentId = id
+        val channel = allChannels.find { it.id == id }
+        if (channel != null) {
+            val idx = allChannels.indexOf(channel)
+            showInfoOnly(channel, idx)
+        }
+    }
+
+    fun isVisible(): Boolean {
+        return root?.visibility == View.VISIBLE && panel?.visibility == View.VISIBLE
+    }
+
+    fun show() {
+        mainHandler.removeCallbacks(hideInfoRunnable)
+        infoCard?.visibility = View.GONE
+        root?.visibility = View.VISIBLE
+        panel?.visibility = View.VISIBLE
+        scrim?.visibility = View.VISIBLE
+        focusCurrentChannel()
+    }
+
+    fun hide() {
+        root?.visibility = View.GONE
+        panel?.visibility = View.GONE
+        scrim?.visibility = View.GONE
+        infoCard?.visibility = View.GONE
+        mainHandler.removeCallbacks(hideInfoRunnable)
+    }
+
+    fun showInfoOnly(channel: Channel, absoluteIndex: Int) {
+        if (isVisible()) {
+            infoCard?.visibility = View.GONE
+            return
+        }
+        root?.visibility = View.VISIBLE
+        panel?.visibility = View.GONE
+        scrim?.visibility = View.GONE
+        bindInfo(channel, absoluteIndex)
+        infoCard?.visibility = View.VISIBLE
+
+        mainHandler.removeCallbacks(hideInfoRunnable)
+        mainHandler.postDelayed(hideInfoRunnable, 3500)
+    }
+
+    fun hideInfo() {
+        if (!isVisible()) {
+            infoCard?.visibility = View.GONE
+            root?.visibility = View.GONE
+        }
+    }
+
+    private fun bindInfo(c: Channel, absoluteIndex: Int) {
+        infoNumber?.text = String.format(Locale.US, "%03d", absoluteIndex + 1)
+        infoTitle?.text = c.name
+
+        if (c.logo.isNotBlank()) {
+            infoLogoImg?.visibility = View.VISIBLE
+            infoLogoText?.visibility = View.GONE
+            infoLogoImg?.load(c.logo)
+        } else {
+            infoLogoImg?.visibility = View.GONE
+            infoLogoText?.visibility = View.VISIBLE
+            infoLogoText?.text = c.name.take(1).uppercase(Locale.US)
+        }
+
+        val now = Date()
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        infoNowTime?.text = timeFmt.format(now)
+        infoNowTitle?.text = "Siaran Langsung"
+        infoNextTime?.text = ""
+        infoNextTitle?.text = ""
+        infoProgress?.progress = 50
+    }
+
+    private fun loadChannelsAsync() {
+        worker.execute {
+            var channels = ChannelRepository.getAllChannels()
+            if (channels.isEmpty()) {
+                ChannelRepository.loadChannels(activity)
+                channels = ChannelRepository.getAllChannels()
+            }
+            allChannels = channels
+
+            val catMap = LinkedHashMap<String, ArrayList<Channel>>()
+            catMap["Semua Saluran"] = ArrayList(channels)
+
+            for (c in channels) {
+                val g = c.category.trim().ifBlank { "Lainnya" }
+                val list = catMap.getOrPut(g) { ArrayList() }
+                list.add(c)
+            }
+
+            mainHandler.post {
+                categories.clear()
+                categories.addAll(catMap.keys)
+                byCategory.clear()
+                byCategory.putAll(catMap)
+                if (categoryIndex >= categories.size) categoryIndex = 0
+                updateCategoryDisplay()
+            }
+        }
+    }
+
+    private fun updateCategoryDisplay() {
+        if (categories.isEmpty()) return
+        val cat = categories[categoryIndex]
+        categoryText?.text = cat
+        val listChannels = byCategory[cat] ?: emptyList<Channel>()
+        adapter.submit(listChannels)
+    }
+
+    private fun prevCategory() {
+        if (categories.isEmpty()) return
+        categoryIndex = if (categoryIndex > 0) categoryIndex - 1 else categories.size - 1
+        updateCategoryDisplay()
+    }
+
+    private fun nextCategory() {
+        if (categories.isEmpty()) return
+        categoryIndex = if (categoryIndex < categories.size - 1) categoryIndex + 1 else 0
+        updateCategoryDisplay()
+    }
+
+    private fun focusCurrentChannel() {
+        val cat = categories.getOrNull(categoryIndex) ?: return
+        val listChannels = byCategory[cat] ?: return
+        val idx = listChannels.indexOfFirst { it.id == currentId }
+        val targetPos = if (idx >= 0) idx else 0
+        list?.scrollToPosition(targetPos)
+        list?.post {
+            val vh = list?.findViewHolderForAdapterPosition(targetPos)
+            vh?.itemView?.requestFocus()
+        }
+    }
+
+    private fun playChannelIfChanged(channel: Channel) {
+        currentId = channel.id
+        adapter.currentId = currentId
+        launcher.play(channel)
+        val idx = allChannels.indexOf(channel)
+        showInfoOnly(channel, idx)
+    }
+
+    fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+
+        val keyCode = event.keyCode
+
+        // Number input
+        val digit = digitFromKeyCode(keyCode)
+        if (digit != null) {
+            handleNumberDigit(digit)
+            return true
+        }
+
+        // Overlay is visible
+        if (isVisible()) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_BACK -> {
+                    hide()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    prevCategory()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    nextCategory()
+                    return true
+                }
+            }
+            return false
+        }
+
+        // Overlay is not visible
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                show()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                // Channel next
+                changeChannelRelative(-1)
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                // Channel prev
+                changeChannelRelative(1)
+                return true
+            }
+            KeyEvent.KEYCODE_INFO -> {
+                val current = allChannels.find { it.id == currentId }
+                if (current != null) {
+                    val idx = allChannels.indexOf(current)
+                    showInfoOnly(current, idx)
+                }
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun changeChannelRelative(delta: Int) {
+        if (allChannels.isEmpty()) return
+        val currentIdx = allChannels.indexOfFirst { it.id == currentId }
+        val newIdx = if (currentIdx >= 0) {
+            (currentIdx + delta + allChannels.size) % allChannels.size
+        } else {
+            0
+        }
+        val target = allChannels[newIdx]
+        playChannelIfChanged(target)
+    }
+
+    private fun digitFromKeyCode(keyCode: Int): Int? {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> 0
+            KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> 1
+            KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> 2
+            KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> 3
+            KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> 4
+            KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> 5
+            KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> 6
+            KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> 7
+            KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> 8
+            KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> 9
+            else -> null
+        }
+    }
+
+    private fun handleNumberDigit(digit: Int) {
+        if (numberBuffer.length >= 4) numberBuffer.setLength(0)
+        numberBuffer.append(digit)
+
+        typedNumberView?.apply {
+            text = numberBuffer.toString()
+            visibility = View.VISIBLE
+        }
+
+        mainHandler.removeCallbacks(commitNumberRunnable)
+        mainHandler.removeCallbacks(hideNumberRunnable)
+        mainHandler.postDelayed(commitNumberRunnable, 1200)
+        mainHandler.postDelayed(hideNumberRunnable, 2000)
+    }
+
+    private fun commitPendingChannelNumber() {
+        if (numberBuffer.isEmpty()) return
+        val num = numberBuffer.toString().toIntOrNull() ?: return
+        numberBuffer.setLength(0)
+
+        val targetIdx = num - 1
+        if (targetIdx in allChannels.indices) {
+            val ch = allChannels[targetIdx]
+            playChannelIfChanged(ch)
+        }
+    }
+
+    private fun hideTypedNumber() {
+        typedNumberView?.visibility = View.GONE
+        numberBuffer.setLength(0)
+    }
+
+    private class ChannelAdapter : RecyclerView.Adapter<ChannelAdapter.VH>() {
+        interface Listener {
+            fun onChannelFocused(c: Channel, absoluteIndex: Int)
+            fun onChannelClicked(c: Channel)
+        }
+
+        var listener: Listener? = null
+        var currentId: Int = 0
+        private val items = ArrayList<Channel>()
+
+        fun submit(newItems: List<Channel>) {
+            items.clear()
+            items.addAll(newItems)
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val v = LayoutInflater.from(parent.context).inflate(
+                R.layout.item_player_channel_overlay_row,
+                parent,
+                false
+            )
+            return VH(v)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val c = items[position]
+            holder.number.text = String.format(Locale.US, "%03d", position + 1)
+            holder.title.text = c.name
+
+            val isCurrent = c.id == currentId
+            holder.itemView.isActivated = isCurrent
+
+            if (c.logo.isNotBlank()) {
+                holder.logoImg?.visibility = View.VISIBLE
+                holder.logoText?.visibility = View.GONE
+                holder.logoImg?.load(c.logo)
+            } else {
+                holder.logoImg?.visibility = View.GONE
+                holder.logoText?.visibility = View.VISIBLE
+                holder.logoText?.text = c.name.take(1).uppercase(Locale.US)
+            }
+
+            holder.itemView.setOnClickListener {
+                listener?.onChannelClicked(c)
+            }
+
+            holder.itemView.setOnFocusChangeListener { _, hasFocus ->
+                holder.itemView.isSelected = hasFocus
+                if (hasFocus) {
+                    listener?.onChannelFocused(c, position)
+                }
+            }
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        class VH(itemView: View) : RecyclerView.ViewHolder(itemView) {
+            val number: TextView = itemView.findViewById(R.id.player_channel_row_number)
+            val title: TextView = itemView.findViewById(R.id.player_channel_row_title)
+            val logoImg: ImageView? = itemView.findViewById(R.id.player_channel_row_logo_img)
+            val logoText: TextView? = itemView.findViewById(R.id.player_channel_row_logo_text)
+        }
+    }
+}
+

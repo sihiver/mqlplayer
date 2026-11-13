@@ -16,28 +16,6 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -75,8 +53,8 @@ class PlayerActivityExo : ComponentActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var playerView: PlayerView? = null
     private var channelId: Int = -1
-    private val currentChannelIndex = mutableIntStateOf(0)
-    private val numericInputDisplay = mutableStateOf("")
+    private var overlayController: PlayerChannelOverlayController? = null
+    private var currentChannelIndex = 0
     private val uiHandler = Handler(Looper.getMainLooper())
 
     private val numericChannelInput = StringBuilder()
@@ -299,9 +277,6 @@ class PlayerActivityExo : ComponentActivity() {
         numericChannelInput.append(digit)
         val typed = numericChannelInput.toString().toIntOrNull() ?: return
 
-        // Show typed number
-        numericInputDisplay.value = typed.toString()
-
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = Runnable {
             commitNumericChannelSelection()
@@ -312,7 +287,6 @@ class PlayerActivityExo : ComponentActivity() {
     private fun commitNumericChannelSelection() {
         val typed = numericChannelInput.toString().toIntOrNull()
         numericChannelInput.setLength(0)
-        numericInputDisplay.value = ""
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = null
 
@@ -454,7 +428,8 @@ class PlayerActivityExo : ComponentActivity() {
             )
 
             // Don't show buffering indicator for smoother UX
-            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+            setKeepContentOnPlayerReset(true)
 
             // Use SurfaceView for better hardware decoding on TV
             setUseController(false)
@@ -473,22 +448,15 @@ class PlayerActivityExo : ComponentActivity() {
 
             // Handle click to show channel list
             setOnClickListener {
-                openChannelList()
+                overlayController?.show()
             }
         }
 
         rootLayout.addView(playerView)
 
-        val overlayComposeView = ComposeView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setContent {
-                TopRightChannelOverlay()
-            }
+        overlayController = PlayerChannelOverlayController(this, rootLayout) { channel ->
+            switchChannel(channel)
         }
-        rootLayout.addView(overlayComposeView)
 
         setContentView(rootLayout)
 
@@ -533,7 +501,6 @@ class PlayerActivityExo : ComponentActivity() {
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
         numericCommitRunnable = null
         numericChannelInput.setLength(0)
-        numericInputDisplay.value = ""
         stopIdleCloseWatcher()
         stopExpiryWatcher()
         super.onPause()
@@ -568,6 +535,10 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
+        if (overlayController?.dispatchKeyEvent(event) == true) {
+            return true
+        }
+
         val keyCode = event.keyCode
 
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -591,7 +562,7 @@ class PlayerActivityExo : ComponentActivity() {
                     if (numericChannelInput.isNotEmpty()) {
                         commitNumericChannelSelection()
                     } else {
-                    openChannelList()
+                        overlayController?.show()
                     }
                 }
                 return true
@@ -675,9 +646,10 @@ class PlayerActivityExo : ComponentActivity() {
             val resolved = DrmPlaybackHelper.resolveChannelForPlayback(channel)
 
             // Update current channel index to ensure UI overlay shows correct channel number
-            currentChannelIndex.intValue = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, resolved.id)
+            currentChannelIndex = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, resolved.id)
                 .indexOfFirst { it.id == resolved.id }
                 .coerceAtLeast(0)
+            overlayController?.setCurrentChannelId(resolved.id)
 
             // Semua jalur putar (grid, overlay daftar channel, nomor, CH±) lewat sini
             ChannelRepository.addToRecentlyWatched(this, resolved.id)
@@ -918,11 +890,11 @@ class PlayerActivityExo : ComponentActivity() {
                                         
                                         // Small delay before showing list
                                         Handler(Looper.getMainLooper()).postDelayed({
-                                            openChannelList()
+                                            overlayController?.show()
                                         }, 500)
                                     } catch (e: Exception) {
                                         Log.e("PlayerActivityExo", "Error clearing player state", e)
-                                        openChannelList()
+                                        overlayController?.show()
                                     }
                                 }
                                 return
@@ -949,8 +921,8 @@ class PlayerActivityExo : ComponentActivity() {
                                     android.widget.Toast.LENGTH_LONG
                                 ).show()
 
-                                // Open channel list automatically so user can select another channel
-                                openChannelList()
+                                // Open channel list overlay automatically so user can select another channel
+                                overlayController?.show()
                             }
                         }
                     })
@@ -1064,8 +1036,9 @@ class PlayerActivityExo : ComponentActivity() {
         }
         try {
             channelId = channel.id
-            currentChannelIndex.intValue =
+            currentChannelIndex =
                 ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId).indexOfFirst { it.id == channelId }
+            overlayController?.setCurrentChannelId(channel.id)
             
             Log.d("PlayerActivityExo", "Switching to channel: ${channel.name}, URL: ${channel.url}")
             
@@ -1117,51 +1090,6 @@ class PlayerActivityExo : ComponentActivity() {
             parsed.getIntExtra("CHANNEL_ID", -1).takeIf { it > 0 } ?: -1
         } catch (_: Exception) {
             -1
-        }
-    }
-
-    @Composable
-    private fun TopRightChannelOverlay() {
-        val typedDisplay = numericInputDisplay.value
-        val idx = currentChannelIndex.intValue
-        
-        var showChannelNumber by remember { mutableStateOf(false) }
-        
-        LaunchedEffect(idx) {
-            showChannelNumber = true
-            delay(4000)
-            showChannelNumber = false
-        }
-        
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.TopEnd
-        ) {
-            if (typedDisplay.isNotEmpty()) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = typedDisplay,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                        fontSize = 24.sp
-                    )
-                }
-            } else if (showChannelNumber && idx >= 0) {
-                Text(
-                    text = (idx + 1).toString(),
-                    color = Color.White, // Lebih cerah dari sebelumnya
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
         }
     }
 }
