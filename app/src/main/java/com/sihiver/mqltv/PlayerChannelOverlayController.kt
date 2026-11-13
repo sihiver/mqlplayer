@@ -140,7 +140,7 @@ class PlayerChannelOverlayController(
 
     fun setCurrentChannelId(id: Int) {
         currentId = id
-        adapter.currentId = id
+        adapter.setCurrentId(id)
         val channel = allChannels.find { it.id == id }
         if (channel != null) {
             val idx = allChannels.indexOf(channel)
@@ -371,7 +371,7 @@ class PlayerChannelOverlayController(
 
     private fun playChannelIfChanged(channel: Channel) {
         currentId = channel.id
-        adapter.currentId = currentId
+        adapter.setCurrentId(currentId)
         launcher.play(channel)
         val idx = allChannels.indexOf(channel)
         showInfoOnly(channel, idx)
@@ -530,7 +530,7 @@ class PlayerChannelOverlayController(
 
         var listener: Listener? = null
         var onFocusChanged: ((Int) -> Unit)? = null
-        var currentId: Int = 0
+        private var currentId: Int = 0
         var selectedPosition: Int = 0
         private val items = ArrayList<Channel>()
 
@@ -545,7 +545,20 @@ class PlayerChannelOverlayController(
             return RecyclerView.NO_ID
         }
 
+        fun setCurrentId(id: Int) {
+            val prev = currentId
+            if (prev == id) return
+            val prevPos = findPositionById(prev)
+            currentId = id
+            val newPos = findPositionById(id)
+            if (prevPos >= 0) notifyItemChanged(prevPos)
+            if (newPos >= 0 && newPos != prevPos) notifyItemChanged(newPos)
+        }
+
+        fun getCurrentId(): Int = currentId
+
         fun findPositionById(id: Int): Int {
+            if (id == 0) return -1
             return items.indexOfFirst { it.id == id }
         }
 
@@ -576,8 +589,15 @@ class PlayerChannelOverlayController(
             holder.number.text = String.format(Locale.US, "%03d", position + 1)
             holder.title.text = c.name
 
-            val isCurrent = c.id == currentId
+            val group = c.category.trim().ifBlank { "LIVE TV" }
+            holder.subtitle?.text = "Siaran Langsung · $group"
+            val now = System.currentTimeMillis()
+            val p = ((now / 1000L) % 1000L).toInt()
+            holder.progress?.progress = p
+
+            val isCurrent = c.id != 0 && c.id == currentId
             holder.itemView.isActivated = isCurrent
+            holder.itemView.isSelected = holder.itemView.hasFocus()
 
             if (c.logo.isNotBlank()) {
                 holder.logoImg?.visibility = View.VISIBLE
@@ -590,14 +610,18 @@ class PlayerChannelOverlayController(
             }
 
             holder.itemView.setOnClickListener {
-                listener?.onChannelClicked(c)
+                val pos = holder.bindingAdapterPosition
+                val fresh = if (pos != RecyclerView.NO_POSITION && pos in items.indices) items[pos] else c
+                listener?.onChannelClicked(fresh)
             }
 
             holder.itemView.setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN &&
                     (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A)
                 ) {
-                    listener?.onChannelClicked(c)
+                    val pos = holder.bindingAdapterPosition
+                    val fresh = if (pos != RecyclerView.NO_POSITION && pos in items.indices) items[pos] else c
+                    listener?.onChannelClicked(fresh)
                     return@setOnKeyListener true
                 }
                 false
@@ -605,14 +629,14 @@ class PlayerChannelOverlayController(
 
             holder.itemView.setOnFocusChangeListener { _, hasFocus ->
                 holder.itemView.isSelected = hasFocus
-                holder.itemView.isActivated = hasFocus || (c.id == currentId)
                 if (hasFocus) {
                     val pos = holder.bindingAdapterPosition
-                    if (pos != RecyclerView.NO_POSITION) {
+                    if (pos != RecyclerView.NO_POSITION && pos in items.indices) {
+                        val fresh = items[pos]
                         selectedPosition = pos
                         onFocusChanged?.invoke(pos)
+                        listener?.onChannelFocused(fresh, pos)
                     }
-                    listener?.onChannelFocused(c, position)
                 }
             }
         }
@@ -624,6 +648,8 @@ class PlayerChannelOverlayController(
             val title: TextView = itemView.findViewById(R.id.player_channel_row_title)
             val logoImg: ImageView? = itemView.findViewById(R.id.player_channel_row_logo_img)
             val logoText: TextView? = itemView.findViewById(R.id.player_channel_row_logo_text)
+            val subtitle: TextView? = itemView.findViewById(R.id.player_channel_row_subtitle)
+            val progress: ProgressBar? = itemView.findViewById(R.id.player_channel_row_progress)
         }
     }
 }
