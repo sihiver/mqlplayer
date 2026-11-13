@@ -271,6 +271,7 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun onNumericDigitPressed(digit: Int) {
+        Log.d("PlayerExo", "onNumericDigitPressed: $digit, current input: $numericChannelInput")
         if (numericChannelInput.length >= 4) numericChannelInput.setLength(0)
         if (numericChannelInput.isEmpty() && digit == 0) return
 
@@ -285,6 +286,7 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun commitNumericChannelSelection() {
+        Log.d("PlayerExo", "commitNumericChannelSelection: input=$numericChannelInput")
         val typed = numericChannelInput.toString().toIntOrNull()
         numericChannelInput.setLength(0)
         numericCommitRunnable?.let(uiHandler::removeCallbacks)
@@ -293,7 +295,9 @@ class PlayerActivityExo : ComponentActivity() {
         if (typed == null || typed <= 0) return
 
         ChannelRepository.loadChannels(this)
-        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
+        val allRaw = ChannelRepository.getAllChannels()
+        val channels = ChannelRepository.sortLiveChannelsLocalSportsFirst(allRaw)
+        Log.d("PlayerExo", "commitNumericChannelSelection: typed=$typed, total channels=${channels.size}")
         val index = typed - 1
         if (index !in channels.indices) {
             android.widget.Toast.makeText(this, "Channel $typed tidak ada", android.widget.Toast.LENGTH_SHORT).show()

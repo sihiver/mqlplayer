@@ -315,7 +315,8 @@ class PlayerActivityVLC : ComponentActivity() {
         if (typed == null || typed <= 0) return
 
         ChannelRepository.loadChannels(this)
-        val channels = ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId)
+        val allRaw = ChannelRepository.getAllChannels()
+        val channels = ChannelRepository.sortLiveChannelsLocalSportsFirst(allRaw)
         val index = typed - 1
         if (index !in channels.indices) {
             android.widget.Toast.makeText(this, "Channel $typed tidak ada", android.widget.Toast.LENGTH_SHORT).show()

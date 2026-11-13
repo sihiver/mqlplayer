@@ -246,7 +246,6 @@ class PlayerChannelOverlayController(
                 ChannelRepository.loadChannels(activity)
                 channels = ChannelRepository.getAllChannels()
             }
-            allChannels = channels
 
             // 1. Sort "Semua Saluran" list to match front page: Local -> Sports -> Rest
             val allSorted = ArrayList<Channel>(channels.size)
@@ -263,6 +262,8 @@ class PlayerChannelOverlayController(
             allSorted.addAll(localChannels)
             allSorted.addAll(sportsChannels)
             allSorted.addAll(restChannels)
+
+            allChannels = allSorted
 
             // 2. Build categories: Semua Saluran -> Local -> Sports -> Others
             val rawCategories = LinkedHashMap<String, ArrayList<Channel>>()
@@ -596,16 +597,18 @@ class PlayerChannelOverlayController(
     }
 
     private fun handleNumberDigit(digit: Int) {
+        android.util.Log.d("PlayerOverlay", "handleNumberDigit: $digit, current buffer before: $numberBuffer")
         if (numberBuffer.length >= 4) {
             numberBuffer.delete(0, numberBuffer.length - 3)
         }
         numberBuffer.append(digit)
+        android.util.Log.d("PlayerOverlay", "handleNumberDigit: buffer now: $numberBuffer")
         updateTypedNumberUi()
 
         mainHandler.removeCallbacks(commitNumberRunnable)
         mainHandler.removeCallbacks(hideNumberRunnable)
-        mainHandler.postDelayed(commitNumberRunnable, 1200)
-        mainHandler.postDelayed(hideNumberRunnable, 2000)
+        mainHandler.postDelayed(commitNumberRunnable, 1500)
+        mainHandler.postDelayed(hideNumberRunnable, 2500)
     }
 
     private fun updateTypedNumberUi() {
@@ -629,6 +632,7 @@ class PlayerChannelOverlayController(
     }
 
     private fun commitPendingChannelNumber() {
+        android.util.Log.d("PlayerOverlay", "commitPendingChannelNumber: buffer=$numberBuffer")
         if (numberBuffer.isEmpty()) return
         val num = numberBuffer.toString().toIntOrNull() ?: return
         numberBuffer.setLength(0)
@@ -637,14 +641,27 @@ class PlayerChannelOverlayController(
         mainHandler.removeCallbacks(hideNumberRunnable)
         mainHandler.postDelayed(hideNumberRunnable, 650L)
 
-        val idx = num - 1
-        val activeList = currentCategoryChannels() ?: allChannels
-        if (idx in activeList.indices) {
-            val ch = activeList[idx]
+        if (num <= 0) return
+
+        val targetIdx = num - 1
+        android.util.Log.d("PlayerOverlay", "commitPendingChannelNumber: targetIdx=$targetIdx, allChannels.size=${allChannels.size}")
+        if (targetIdx in allChannels.indices) {
+            val ch = allChannels[targetIdx]
+            android.util.Log.d("PlayerOverlay", "commitPendingChannelNumber: playing ch #${targetIdx+1} ${ch.name}")
             playChannelIfChanged(ch)
             if (isVisible()) {
-                focusCurrentChannel()
+                val currentCat = categories.getOrNull(categoryIndex)
+                val currentList = if (currentCat != null) byCategory[currentCat] else null
+                if (currentList != null && currentList.any { it.id == ch.id }) {
+                    focusCurrentChannel()
+                } else {
+                    categoryIndex = 0
+                    updateCategoryDisplay()
+                    focusCurrentChannel()
+                }
             }
+        } else {
+            android.util.Log.w("PlayerOverlay", "commitPendingChannelNumber: targetIdx $targetIdx OUT OF RANGE (0..${allChannels.size - 1})")
         }
     }
 
