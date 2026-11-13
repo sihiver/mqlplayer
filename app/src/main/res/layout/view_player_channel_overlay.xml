@@ -4,8 +4,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:visibility="gone"
-    android:focusable="true"
-    android:focusableInTouchMode="true">
+    android:focusable="false"
+    android:focusableInTouchMode="false">
 
     <!-- Light dim for the whole screen when overlay is open -->
     <View
@@ -39,8 +39,8 @@
             android:paddingStart="10dp"
             android:paddingEnd="10dp"
             android:gravity="center_vertical"
-            android:focusable="true"
-            android:focusableInTouchMode="true">
+            android:focusable="false"
+            android:focusableInTouchMode="false">
 
             <TextView
                 android:id="@+id/player_channel_overlay_arrow_left"

@@ -55,6 +55,7 @@ class LiveTvFragment : Fragment() {
     private var grid: RecyclerView? = null
 
     private var selectedCategoryPosition = 0
+    private var lastFocusedGridPosition = 0
     private var categoryUnlocked = false
 
     private val categoryKeys = ArrayList<String>()
@@ -138,12 +139,8 @@ class LiveTvFragment : Fragment() {
                             return@setOnKeyListener true
                         }
                         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                            grid?.layoutManager?.scrollToPosition(0)
-                            grid?.post {
-                                val first = grid?.getChildAt(0)
-                                first?.requestFocus()
-                                lockCategoryFocus()
-                            } ?: lockCategoryFocus()
+                            categoryAdapter?.flushPendingSelection()
+                            focusGridPosition(0)
                             return@setOnKeyListener true
                         }
                         false
@@ -163,7 +160,11 @@ class LiveTvFragment : Fragment() {
             val d = dpToPx(v)
             addItemDecoration(GridSpacingItemDecoration(d, d, d))
             preserveFocusAfterLayout = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             val adapter = LiveTvChannelGridAdapter()
+            adapter.onChannelFocusChanged = { pos, _ ->
+                lastFocusedGridPosition = pos
+            }
             gridAdapter = adapter
             this.adapter = adapter
 
@@ -230,12 +231,7 @@ class LiveTvFragment : Fragment() {
                 categoryAdapter?.submit(categoryLabels)
                 categoryAdapter?.setSelected(0)
                 applyCategory(context, 0)
-
-                grid?.post {
-                    if ((grid?.childCount ?: 0) > 0) {
-                        grid?.getChildAt(0)?.requestFocus()
-                    }
-                }
+                focusGridPosition(0)
             }
         }
     }
@@ -282,12 +278,53 @@ class LiveTvFragment : Fragment() {
         gridAdapter?.submit(out)
     }
 
+    override fun onResume() {
+        super.onResume()
+        restoreFocus()
+    }
+
+    fun restoreFocus() {
+        view?.postDelayed({
+            val activityFocus = activity?.currentFocus
+            if (activityFocus == null || activityFocus == view) {
+                focusGridPosition(lastFocusedGridPosition)
+            }
+        }, 80)
+    }
+
+    private fun focusGridPosition(targetPos: Int, retryCount: Int = 0) {
+        val g = grid ?: return
+        val count = gridAdapter?.itemCount ?: 0
+        if (count <= 0) return
+        val pos = targetPos.coerceIn(0, count - 1)
+
+        g.scrollToPosition(pos)
+        val vh = g.findViewHolderForAdapterPosition(pos)
+        if (vh?.itemView != null && vh.itemView.requestFocus()) {
+            lastFocusedGridPosition = pos
+            lockCategoryFocus()
+            return
+        }
+
+        if (retryCount < 10) {
+            g.postDelayed({
+                focusGridPosition(pos, retryCount + 1)
+            }, 30L + (retryCount * 10L))
+        } else {
+            val first = g.getChildAt(0)
+            if (first != null && first.requestFocus()) {
+                lastFocusedGridPosition = 0
+                lockCategoryFocus()
+            }
+        }
+    }
+
     private fun lockCategoryFocus() {
         categoryUnlocked = false
         categoryList?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
     }
 
-    private fun unlockAndFocusCategory() {
+    private fun unlockAndFocusCategory(retryCount: Int = 0) {
         val cl = categoryList ?: return
         cl.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         categoryUnlocked = true
@@ -296,16 +333,17 @@ class LiveTvFragment : Fragment() {
         cl.scrollToPosition(pos)
         val target = cl.findViewHolderForAdapterPosition(pos)?.itemView
             ?: cl.layoutManager?.findViewByPosition(pos)
-            ?: cl.getChildAt(0)
-        if (target != null) {
-            target.requestFocus()
-        } else {
+        if (target != null && target.requestFocus()) {
+            return
+        }
+
+        if (retryCount < 8) {
             cl.postDelayed({
-                val delayedTarget = cl.findViewHolderForAdapterPosition(pos)?.itemView
-                    ?: cl.layoutManager?.findViewByPosition(pos)
-                    ?: cl.getChildAt(0)
-                delayedTarget?.requestFocus()
-            }, 30)
+                unlockAndFocusCategory(retryCount + 1)
+            }, 30L + (retryCount * 10L))
+        } else {
+            val fallback = cl.getChildAt(0)
+            fallback?.requestFocus()
         }
     }
 

@@ -14,6 +14,18 @@ import java.util.Locale
 class LiveTvChannelGridAdapter : RecyclerView.Adapter<LiveTvChannelGridAdapter.VH>() {
 
     private val items = ArrayList<Channel>()
+    var onChannelFocusChanged: ((position: Int, channel: Channel?) -> Unit)? = null
+
+    init {
+        setHasStableIds(true)
+    }
+
+    override fun getItemId(position: Int): Long {
+        if (position in items.indices) {
+            return items[position].id.toLong()
+        }
+        return RecyclerView.NO_ID
+    }
 
     fun submit(channels: List<Channel>?) {
         items.clear()
@@ -52,6 +64,14 @@ class LiveTvChannelGridAdapter : RecyclerView.Adapter<LiveTvChannelGridAdapter.V
             val s = if (hasFocus) 1.05f else 1.0f
             v.animate().scaleX(s).scaleY(s).setDuration(120).start()
             v.isActivated = hasFocus
+            v.isSelected = hasFocus
+            v.elevation = if (hasFocus) 8f else 0f
+            if (hasFocus) {
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    onChannelFocusChanged?.invoke(pos, items.getOrNull(pos))
+                }
+            }
         }
     }
 

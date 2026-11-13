@@ -22,6 +22,21 @@ class LiveTvCategoryAdapter(private val listener: Listener?) :
     private val debounce = Handler(Looper.getMainLooper())
     private var pendingSelect: Runnable? = null
 
+    fun flushPendingSelection() {
+        pendingSelect?.let {
+            debounce.removeCallbacks(it)
+            it.run()
+            pendingSelect = null
+        }
+    }
+
+    fun cancelPendingSelection() {
+        pendingSelect?.let {
+            debounce.removeCallbacks(it)
+            pendingSelect = null
+        }
+    }
+
     fun submit(categoryLabels: List<String>?) {
         labels.clear()
         if (categoryLabels != null) labels.addAll(categoryLabels)
@@ -67,6 +82,7 @@ class LiveTvCategoryAdapter(private val listener: Listener?) :
                 val old = selected
                 selected = pos
                 v.isActivated = true
+                v.isSelected = true
 
                 if (old != pos) {
                     debounce.post { notifyItemChanged(old) }
@@ -77,6 +93,7 @@ class LiveTvCategoryAdapter(private val listener: Listener?) :
                 pendingSelect = runnable
                 debounce.postDelayed(runnable, 150)
             } else {
+                holder.text.isSelected = false
                 holder.text.isActivated = selected == holder.bindingAdapterPosition
             }
         }

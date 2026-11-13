@@ -121,6 +121,9 @@ class PlayerChannelOverlayController(
         root?.setOnClickListener { hide() }
         scrim?.setOnClickListener { hide() }
 
+        adapter.onFocusChanged = { pos ->
+            focusedAdapterPosition = pos
+        }
         adapter.listener = object : ChannelAdapter.Listener {
             override fun onChannelFocused(c: Channel, absoluteIndex: Int) {
                 bindInfo(c, absoluteIndex)
@@ -164,6 +167,9 @@ class PlayerChannelOverlayController(
         scrim?.visibility = View.GONE
         infoCard?.visibility = View.GONE
         mainHandler.removeCallbacks(hideInfoRunnable)
+        pendingFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFocusRunnable = null
+        pendingFocusPosition = RecyclerView.NO_POSITION
     }
 
     fun showInfoOnly(channel: Channel, absoluteIndex: Int) {
@@ -248,16 +254,23 @@ class PlayerChannelOverlayController(
         adapter.submit(listChannels)
     }
 
+    private var pendingFocusPosition = RecyclerView.NO_POSITION
+    private var focusedAdapterPosition = RecyclerView.NO_POSITION
+    private var focusRetryCount = 0
+    private var pendingFocusRunnable: Runnable? = null
+
     private fun prevCategory() {
         if (categories.isEmpty()) return
         categoryIndex = if (categoryIndex > 0) categoryIndex - 1 else categories.size - 1
         updateCategoryDisplay()
+        focusCurrentChannel()
     }
 
     private fun nextCategory() {
         if (categories.isEmpty()) return
         categoryIndex = if (categoryIndex < categories.size - 1) categoryIndex + 1 else 0
         updateCategoryDisplay()
+        focusCurrentChannel()
     }
 
     private fun focusCurrentChannel() {
@@ -265,11 +278,95 @@ class PlayerChannelOverlayController(
         val listChannels = byCategory[cat] ?: return
         val idx = listChannels.indexOfFirst { it.id == currentId }
         val targetPos = if (idx >= 0) idx else 0
-        list?.scrollToPosition(targetPos)
-        list?.post {
-            val vh = list?.findViewHolderForAdapterPosition(targetPos)
-            vh?.itemView?.requestFocus()
+        focusAdapterPosition(targetPos)
+    }
+
+    private fun focusAdapterPosition(target: Int) {
+        val l = list ?: return
+        val count = adapter.itemCount
+        if (count <= 0) return
+        val pos = target.coerceIn(0, count - 1)
+
+        pendingFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFocusPosition = pos
+        focusedAdapterPosition = pos
+        focusRetryCount = 0
+
+        l.scrollToPosition(pos)
+        l.post { requestFocusForPosition(pos) }
+    }
+
+    private fun requestFocusForPosition(pos: Int) {
+        val l = list ?: return
+        if (pos != pendingFocusPosition) return
+
+        val vh = l.findViewHolderForAdapterPosition(pos)
+        if (vh?.itemView != null && vh.itemView.requestFocus()) {
+            focusRetryCount = 0
+            pendingFocusPosition = RecyclerView.NO_POSITION
+            pendingFocusRunnable = null
+            focusedAdapterPosition = pos
+            return
         }
+
+        attemptFocusRetry(pos)
+    }
+
+    private fun attemptFocusRetry(pos: Int) {
+        val l = list ?: return
+        if (pos != pendingFocusPosition) return
+
+        if (focusRetryCount >= 12) {
+            val child = l.getChildAt(0)
+            if (child != null && child.requestFocus()) {
+                val adapterPos = l.getChildAdapterPosition(child)
+                if (adapterPos != RecyclerView.NO_POSITION) focusedAdapterPosition = adapterPos
+            }
+            pendingFocusPosition = RecyclerView.NO_POSITION
+            return
+        }
+
+        focusRetryCount++
+        val delay = 25L + (focusRetryCount * 10L)
+        val runnable = Runnable {
+            if (pos != pendingFocusPosition) return@Runnable
+            val vh = l.findViewHolderForAdapterPosition(pos)
+            if (vh?.itemView != null && vh.itemView.requestFocus()) {
+                focusRetryCount = 0
+                pendingFocusPosition = RecyclerView.NO_POSITION
+                pendingFocusRunnable = null
+                focusedAdapterPosition = pos
+            } else {
+                attemptFocusRetry(pos)
+            }
+        }
+        pendingFocusRunnable = runnable
+        mainHandler.postDelayed(runnable, delay)
+    }
+
+    private fun moveFocusByDelta(delta: Int) {
+        val l = list ?: return
+        val count = adapter.itemCount
+        if (count <= 0) return
+
+        val currentFocus = activity.currentFocus
+        var current = RecyclerView.NO_POSITION
+        if (currentFocus != null && l.findContainingItemView(currentFocus) != null) {
+            val item = l.findContainingItemView(currentFocus)
+            current = l.getChildAdapterPosition(item ?: currentFocus)
+        }
+        if (current == RecyclerView.NO_POSITION) {
+            current = focusedAdapterPosition
+        }
+        if (current == RecyclerView.NO_POSITION) {
+            current = adapter.findPositionById(currentId)
+        }
+        if (current == RecyclerView.NO_POSITION) {
+            current = 0
+        }
+
+        val next = (current + delta).coerceIn(0, count - 1)
+        focusAdapterPosition(next)
     }
 
     private fun playChannelIfChanged(channel: Channel) {
@@ -305,6 +402,14 @@ class PlayerChannelOverlayController(
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     nextCategory()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    moveFocusByDelta(-1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    moveFocusByDelta(1)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
@@ -424,9 +529,25 @@ class PlayerChannelOverlayController(
         }
 
         var listener: Listener? = null
+        var onFocusChanged: ((Int) -> Unit)? = null
         var currentId: Int = 0
         var selectedPosition: Int = 0
         private val items = ArrayList<Channel>()
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long {
+            if (position in items.indices) {
+                return items[position].id.toLong()
+            }
+            return RecyclerView.NO_ID
+        }
+
+        fun findPositionById(id: Int): Int {
+            return items.indexOfFirst { it.id == id }
+        }
 
         fun getSelectedChannel(): Channel? {
             if (selectedPosition in items.indices) {
@@ -484,10 +605,12 @@ class PlayerChannelOverlayController(
 
             holder.itemView.setOnFocusChangeListener { _, hasFocus ->
                 holder.itemView.isSelected = hasFocus
+                holder.itemView.isActivated = hasFocus || (c.id == currentId)
                 if (hasFocus) {
                     val pos = holder.bindingAdapterPosition
                     if (pos != RecyclerView.NO_POSITION) {
                         selectedPosition = pos
+                        onFocusChanged?.invoke(pos)
                     }
                     listener?.onChannelFocused(c, position)
                 }
