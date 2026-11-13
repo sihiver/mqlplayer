@@ -527,6 +527,10 @@ class PlayerActivityVLC : ComponentActivity() {
         
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (overlayController?.isVisible() == true) {
+                    overlayController?.hide()
+                    return
+                }
                 closePlayerAndFinish("back")
             }
         })

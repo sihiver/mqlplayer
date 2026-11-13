@@ -104,7 +104,13 @@ class PlayerChannelOverlayController(
         infoNextTime = overlayView.findViewById(R.id.player_channel_overlay_info_next_time)
         infoNextTitle = overlayView.findViewById(R.id.player_channel_overlay_info_next_title)
 
-        typedNumberView = overlayView.findViewById(R.id.player_overlay_typed_number)
+        val numberBadgeView = LayoutInflater.from(activity).inflate(
+            R.layout.view_player_live_badge_number,
+            rootLayout,
+            false
+        )
+        rootLayout.addView(numberBadgeView)
+        typedNumberView = numberBadgeView.findViewById(R.id.player_overlay_typed_number)
 
         list?.apply {
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.VERTICAL, false)
@@ -131,7 +137,6 @@ class PlayerChannelOverlayController(
 
             override fun onChannelClicked(c: Channel) {
                 playChannelIfChanged(c)
-                hide()
             }
         }
 
@@ -144,7 +149,11 @@ class PlayerChannelOverlayController(
         val channel = allChannels.find { it.id == id }
         if (channel != null) {
             val idx = allChannels.indexOf(channel)
-            showInfoOnly(channel, idx)
+            if (!isVisible()) {
+                showInfoOnly(channel, idx)
+            } else {
+                infoCard?.visibility = View.GONE
+            }
         }
     }
 
@@ -188,8 +197,8 @@ class PlayerChannelOverlayController(
     }
 
     fun hideInfo() {
+        infoCard?.visibility = View.GONE
         if (!isVisible()) {
-            infoCard?.visibility = View.GONE
             root?.visibility = View.GONE
         }
     }
@@ -374,13 +383,42 @@ class PlayerChannelOverlayController(
         adapter.setCurrentId(currentId)
         launcher.play(channel)
         val idx = allChannels.indexOf(channel)
-        showInfoOnly(channel, idx)
+        if (!isVisible()) {
+            showInfoOnly(channel, idx)
+        } else {
+            infoCard?.visibility = View.GONE
+        }
     }
 
-    fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) return false
+    private var backConsumedOnDown = false
 
+    fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
+
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (numberBuffer.isNotEmpty()) {
+                    clearTypedNumber()
+                    backConsumedOnDown = true
+                    return true
+                }
+                if (isVisible()) {
+                    hide()
+                    backConsumedOnDown = true
+                    return true
+                }
+                backConsumedOnDown = false
+                return false
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                if (backConsumedOnDown) {
+                    backConsumedOnDown = false
+                    return true
+                }
+            }
+            return false
+        }
+
+        if (event.action != KeyEvent.ACTION_DOWN) return false
 
         // Number input
         val digit = digitFromKeyCode(keyCode)
@@ -389,13 +427,52 @@ class PlayerChannelOverlayController(
             return true
         }
 
+        if (keyCode == KeyEvent.KEYCODE_DEL || keyCode == KeyEvent.KEYCODE_FORWARD_DEL) {
+            if (numberBuffer.isNotEmpty()) {
+                numberBuffer.deleteCharAt(numberBuffer.length - 1)
+                updateTypedNumberUi()
+                mainHandler.removeCallbacks(commitNumberRunnable)
+                mainHandler.removeCallbacks(hideNumberRunnable)
+                if (numberBuffer.isNotEmpty()) {
+                    mainHandler.postDelayed(commitNumberRunnable, 1200)
+                    mainHandler.postDelayed(hideNumberRunnable, 2000)
+                } else {
+                    hideTypedNumber()
+                }
+                return true
+            }
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            keyCode == KeyEvent.KEYCODE_ENTER ||
+            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            keyCode == KeyEvent.KEYCODE_BUTTON_A
+        ) {
+            if (numberBuffer.isNotEmpty()) {
+                commitPendingChannelNumber()
+                return true
+            }
+            if (isVisible()) {
+                val focused = list?.findFocus()
+                if (focused != null) {
+                    focused.performClick()
+                    return true
+                }
+                val ch = adapter.getSelectedChannel()
+                if (ch != null) {
+                    playChannelIfChanged(ch)
+                    return true
+                }
+                return true
+            } else {
+                show()
+                return true
+            }
+        }
+
         // Overlay is visible
         if (isVisible()) {
             when (keyCode) {
-                KeyEvent.KEYCODE_BACK -> {
-                    hide()
-                    return true
-                }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     prevCategory()
                     return true
@@ -412,33 +489,12 @@ class PlayerChannelOverlayController(
                     moveFocusByDelta(1)
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER,
-                KeyEvent.KEYCODE_BUTTON_A -> {
-                    val focused = list?.findFocus()
-                    if (focused != null) {
-                        focused.performClick()
-                        return true
-                    }
-                    val ch = adapter.getSelectedChannel()
-                    if (ch != null) {
-                        playChannelIfChanged(ch)
-                        hide()
-                        return true
-                    }
-                    return true
-                }
             }
             return false
         }
 
         // Overlay is not visible
         when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                show()
-                return true
-            }
             KeyEvent.KEYCODE_DPAD_UP -> {
                 // Channel next
                 changeChannelRelative(-1)
@@ -491,13 +547,11 @@ class PlayerChannelOverlayController(
     }
 
     private fun handleNumberDigit(digit: Int) {
-        if (numberBuffer.length >= 4) numberBuffer.setLength(0)
-        numberBuffer.append(digit)
-
-        typedNumberView?.apply {
-            text = numberBuffer.toString()
-            visibility = View.VISIBLE
+        if (numberBuffer.length >= 4) {
+            numberBuffer.delete(0, numberBuffer.length - 3)
         }
+        numberBuffer.append(digit)
+        updateTypedNumberUi()
 
         mainHandler.removeCallbacks(commitNumberRunnable)
         mainHandler.removeCallbacks(hideNumberRunnable)
@@ -505,16 +559,49 @@ class PlayerChannelOverlayController(
         mainHandler.postDelayed(hideNumberRunnable, 2000)
     }
 
+    private fun updateTypedNumberUi() {
+        if (typedNumberView == null) return
+        if (numberBuffer.isEmpty()) {
+            typedNumberView?.visibility = View.GONE
+            return
+        }
+        typedNumberView?.apply {
+            text = numberBuffer.toString()
+            visibility = View.VISIBLE
+            bringToFront()
+        }
+    }
+
+    private fun clearTypedNumber() {
+        numberBuffer.setLength(0)
+        mainHandler.removeCallbacks(commitNumberRunnable)
+        mainHandler.removeCallbacks(hideNumberRunnable)
+        hideTypedNumber()
+    }
+
     private fun commitPendingChannelNumber() {
         if (numberBuffer.isEmpty()) return
         val num = numberBuffer.toString().toIntOrNull() ?: return
         numberBuffer.setLength(0)
 
-        val targetIdx = num - 1
-        if (targetIdx in allChannels.indices) {
-            val ch = allChannels[targetIdx]
+        mainHandler.removeCallbacks(commitNumberRunnable)
+        mainHandler.removeCallbacks(hideNumberRunnable)
+        mainHandler.postDelayed(hideNumberRunnable, 650L)
+
+        val idx = num - 1
+        val activeList = currentCategoryChannels() ?: allChannels
+        if (idx in activeList.indices) {
+            val ch = activeList[idx]
             playChannelIfChanged(ch)
+            if (isVisible()) {
+                focusCurrentChannel()
+            }
         }
+    }
+
+    private fun currentCategoryChannels(): List<Channel>? {
+        if (categories.isEmpty() || categoryIndex !in categories.indices) return null
+        return byCategory[categories[categoryIndex]]
     }
 
     private fun hideTypedNumber() {
