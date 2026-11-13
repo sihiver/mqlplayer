@@ -111,8 +111,8 @@ class PlayerChannelOverlayController(
             adapter = this@PlayerChannelOverlayController.adapter
             setHasFixedSize(false)
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            isFocusable = true
-            isFocusableInTouchMode = true
+            isFocusable = false
+            isFocusableInTouchMode = false
         }
 
         overlayView.findViewById<View?>(R.id.player_channel_overlay_arrow_left)?.setOnClickListener { prevCategory() }
@@ -307,6 +307,23 @@ class PlayerChannelOverlayController(
                     nextCategory()
                     return true
                 }
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_BUTTON_A -> {
+                    val focused = list?.findFocus()
+                    if (focused != null) {
+                        focused.performClick()
+                        return true
+                    }
+                    val ch = adapter.getSelectedChannel()
+                    if (ch != null) {
+                        playChannelIfChanged(ch)
+                        hide()
+                        return true
+                    }
+                    return true
+                }
             }
             return false
         }
@@ -408,7 +425,15 @@ class PlayerChannelOverlayController(
 
         var listener: Listener? = null
         var currentId: Int = 0
+        var selectedPosition: Int = 0
         private val items = ArrayList<Channel>()
+
+        fun getSelectedChannel(): Channel? {
+            if (selectedPosition in items.indices) {
+                return items[selectedPosition]
+            }
+            return items.firstOrNull()
+        }
 
         fun submit(newItems: List<Channel>) {
             items.clear()
@@ -447,9 +472,23 @@ class PlayerChannelOverlayController(
                 listener?.onChannelClicked(c)
             }
 
+            holder.itemView.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN &&
+                    (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A)
+                ) {
+                    listener?.onChannelClicked(c)
+                    return@setOnKeyListener true
+                }
+                false
+            }
+
             holder.itemView.setOnFocusChangeListener { _, hasFocus ->
                 holder.itemView.isSelected = hasFocus
                 if (hasFocus) {
+                    val pos = holder.bindingAdapterPosition
+                    if (pos != RecyclerView.NO_POSITION) {
+                        selectedPosition = pos
+                    }
                     listener?.onChannelFocused(c, position)
                 }
             }

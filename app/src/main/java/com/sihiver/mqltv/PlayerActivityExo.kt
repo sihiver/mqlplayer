@@ -535,6 +535,13 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
+        if (overlayController?.isVisible() == true) {
+            if (overlayController?.dispatchKeyEvent(event) == true) {
+                return true
+            }
+            return false
+        }
+
         if (overlayController?.dispatchKeyEvent(event) == true) {
             return true
         }
