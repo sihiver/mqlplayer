@@ -26,10 +26,13 @@ import java.net.URL
  * Coroutine: satu [scope] anak [SupervisorJob] + IO; panggil [dispose] saat Activity/Composable
  * selesai agar job dibatalkan.
  */
-class PresenceManager(private val context: Context) {
+class PresenceManager(context: Context) {
+    private val context: Context = context.applicationContext
+
     companion object {
         private const val HEARTBEAT_INTERVAL_MS = 60_000L // 60 seconds
         private const val TAG = "PresenceManager"
+        private val offlineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     private val supervisorJob = SupervisorJob()
@@ -141,9 +144,12 @@ class PresenceManager(private val context: Context) {
         stopHeartbeat()
         supervisorJob.cancelChildren()
 
-        Log.d(TAG, "Sending offline presence")
+        Log.d(TAG, "Sending offline presence (async)")
 
-        runBlocking(Dispatchers.IO) {
+        currentChannelTitle = null
+        currentChannelUrl = null
+
+        offlineScope.launch {
             try {
                 postPresenceSuspend(
                     status = "offline",
@@ -154,9 +160,6 @@ class PresenceManager(private val context: Context) {
                 Log.e(TAG, "Error sending offline presence: ${e.message}", e)
             }
         }
-
-        currentChannelTitle = null
-        currentChannelUrl = null
     }
 
     /**

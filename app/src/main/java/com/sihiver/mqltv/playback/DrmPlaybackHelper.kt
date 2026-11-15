@@ -47,24 +47,20 @@ object DrmPlaybackHelper {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
-                android.util.Log.d(
-                    "DrmPlaybackHelper",
-                    "OkHttp REQUEST: ${req.method} ${req.url}" +
-                        " | User-Agent=${req.header("User-Agent")}" +
-                        " | Referer=${req.header("Referer")}" +
-                        " | Origin=${req.header("Origin")}" +
-                        " | headers=${req.headers.names()}"
-                )
                 val resp = chain.proceed(req)
-                android.util.Log.d(
-                    "DrmPlaybackHelper",
-                    "OkHttp RESPONSE: ${resp.code} for ${req.url}"
-                )
+                if (resp.code >= 400) {
+                    android.util.Log.w(
+                        "DrmPlaybackHelper",
+                        "OkHttp HTTP ${resp.code} for ${req.method} ${req.url}" +
+                            " | UA=${req.header("User-Agent")}" +
+                            " | Referer=${req.header("Referer")}"
+                    )
+                }
                 resp
             }
             .build()
@@ -163,14 +159,28 @@ object DrmPlaybackHelper {
     fun createMediaItem(channel: Channel): MediaItem {
         val streamUrl = channel.url.trim()
         val drmRaw = stripNonDrmSegments(channel.drmLicenseUrl.trim())
+        val liveConfig = MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(4_000L)
+            .setMinOffsetMs(1_500L)
+            .setMaxOffsetMs(15_000L)
+            .setMinPlaybackSpeed(0.98f)
+            .setMaxPlaybackSpeed(1.02f)
+            .build()
 
         if (!isDashMpdUrl(streamUrl)) {
-            return MediaItem.fromUri(streamUrl)
+            val builder = MediaItem.Builder()
+                .setUri(streamUrl)
+                .setLiveConfiguration(liveConfig)
+            if (streamUrl.contains(".m3u8", ignoreCase = true)) {
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            }
+            return builder.build()
         }
 
         val builder = MediaItem.Builder()
             .setUri(streamUrl)
             .setMimeType(MimeTypes.APPLICATION_MPD)
+            .setLiveConfiguration(liveConfig)
 
         if (drmRaw.isBlank()) {
             return builder.build()
@@ -225,6 +235,7 @@ object DrmPlaybackHelper {
             }
             streamUrl.contains(".m3u8") -> {
                 val factory = HlsMediaSource.Factory(httpFactory)
+                    .setAllowChunklessPreparation(true)
                 if (drmSessionManager != null) {
                     factory.setDrmSessionManagerProvider { drmSessionManager }
                 }

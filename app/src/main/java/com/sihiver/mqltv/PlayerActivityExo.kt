@@ -48,6 +48,7 @@ class PlayerActivityExo : ComponentActivity() {
 
     private companion object {
         private const val NUMERIC_INPUT_COMMIT_MS = 1_200L
+        private const val MAX_AUTO_RETRIES = 3
     }
     
     private var exoPlayer: ExoPlayer? = null
@@ -64,11 +65,13 @@ class PlayerActivityExo : ComponentActivity() {
 
     private var expiryWatcherJob: Job? = null
     private var forceSwDecoderFallback = false
+    private var activeDecoderMode: String = ""
 
     private var isClosingPlayer: Boolean = false
     private var isReleasingPlayer: Boolean = false
-    // Guard to avoid concurrent initializations which can create multiple players
-    private var isInitializingPlayer: Boolean = false
+    private var channelLoadJob: Job? = null
+    private var autoRetryJob: Job? = null
+    private var autoRetryCount: Int = 0
 
     private var idleCloseTimeoutMs: Long = 0L
     private var lastUserInteractionAtMs: Long = 0L
@@ -616,36 +619,43 @@ class PlayerActivityExo : ComponentActivity() {
         )
     }
 
-    private fun initializePlayer() {
-        // Prevent concurrent initialize calls which may create multiple players and cause
-        // overlapping audio. If a player already exists or initialization is in progress,
-        // skip starting another initialization.
-        if (exoPlayer != null || isInitializingPlayer) return
-        isInitializingPlayer = true
+    private fun initializePlayer(bypassCache: Boolean = false) {
+        channelLoadJob?.cancel()
+        autoRetryJob?.cancel()
 
-        lifecycleScope.launch {
+        val targetChannelId = channelId
+        channelLoadJob = lifecycleScope.launch {
             ChannelRepository.loadChannels(this@PlayerActivityExo)
 
             val resolved = try {
-                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityExo, channelId)
+                ChannelRepository.fetchChannelStreamInfo(
+                    this@PlayerActivityExo,
+                    targetChannelId,
+                    bypassCache = bypassCache
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PlayerActivityExo", "Error fetching stream info", e)
                 null
             }
 
-            try {
-                if (resolved == null) {
-                    Log.e("PlayerActivityExo", "Channel stream info fetch failed or null for ID: $channelId")
-                    android.widget.Toast.makeText(this@PlayerActivityExo, "Gagal memuat channel", android.widget.Toast.LENGTH_SHORT).show()
-                    finish()
-                    return@launch
-                }
-
-                setupPlayerWithChannel(resolved)
-            } finally {
-                // initialization finished (either success or failure)
-                isInitializingPlayer = false
+            if (targetChannelId != channelId) {
+                return@launch
             }
+
+            if (resolved == null) {
+                Log.e("PlayerActivityExo", "Channel stream info fetch failed or null for ID: $targetChannelId")
+                android.widget.Toast.makeText(this@PlayerActivityExo, "Gagal memuat channel", android.widget.Toast.LENGTH_SHORT).show()
+                if (exoPlayer == null) {
+                    finish()
+                } else {
+                    overlayController?.show()
+                }
+                return@launch
+            }
+
+            setupPlayerWithChannel(resolved)
         }
     }
 
@@ -673,6 +683,31 @@ class PlayerActivityExo : ComponentActivity() {
                 "PlayerActivityExo",
                 "Playing channel: ${resolved.name}, URL: ${resolved.url}, DRM: ${resolved.drmLicenseUrl.take(80).ifBlank { "(kosong)" }}",
             )
+
+            // Build per-channel MediaSource (membawa HttpDataSource.Factory + header + DrmSessionManager sendiri)
+            val mediaSource = DrmPlaybackHelper.buildMediaSource(this, resolved)
+
+            // Fast in-place channel switch: jika ExoPlayer sudah aktif dan mode dekoder tidak berubah,
+            // cukup ganti MediaSource tanpa menghancurkan instance ExoPlayer & SurfaceView.
+            // Ini menjaga frame terakhir tetap tampil (freeze-frame zapping tanpa kedipan hitam).
+            val existingPlayer = exoPlayer
+            if (existingPlayer != null && activeDecoderMode == accelerationSetting) {
+                try {
+                    presenceManager.updateChannel(resolved.name, resolved.url)
+                } catch (_: Exception) {
+                }
+                existingPlayer.volume = 0f
+                existingPlayer.setMediaSource(mediaSource)
+                existingPlayer.prepare()
+                existingPlayer.playWhenReady = true
+                Log.d("PlayerActivityExo", "Channel switched in-place (MediaSource swapped, surface preserved)")
+                return
+            }
+
+            // Jika mode dekoder berubah (mis. fallback HW -> SW), lepaskan player lama terlebih dahulu
+            if (existingPlayer != null) {
+                releasePlayer()
+            }
 
             val effectiveDrm = DrmPlaybackHelper
                 .sanitizeForPlayback(resolved.drmLicenseUrl)
@@ -751,6 +786,8 @@ class PlayerActivityExo : ComponentActivity() {
                 )
             }
 
+            activeDecoderMode = accelerationSetting
+
             // Create ExoPlayer
             exoPlayer = ExoPlayer.Builder(this)
                 .setRenderersFactory(renderersFactory)
@@ -770,6 +807,10 @@ class PlayerActivityExo : ComponentActivity() {
                             )
                         }
 
+                        override fun onRenderedFirstFrame() {
+                            volume = 1f
+                        }
+
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             when (playbackState) {
                                 Player.STATE_IDLE -> {
@@ -778,6 +819,9 @@ class PlayerActivityExo : ComponentActivity() {
                                 }
                                 Player.STATE_READY -> {
                                     Log.d("PlayerActivityExo", "Player ready")
+                                    volume = 1f
+                                    autoRetryCount = 0
+                                    autoRetryJob?.cancel()
                                     // Start heartbeat when playback is ready
                                     presenceManager.startHeartbeat()
                                 }
@@ -796,6 +840,15 @@ class PlayerActivityExo : ComponentActivity() {
                             Log.e("PlayerActivityExo", "Player error: ${error.message}", error)
                             Log.e("PlayerActivityExo", "Error code: ${error.errorCode}")
                             Log.e("PlayerActivityExo", "Error cause: ${error.cause?.message}")
+
+                            // Live stream tertinggal dari sliding window HLS/DASH — lompat kembali ke live edge
+                            if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                                Log.w("PlayerActivityExo", "Behind live window — seeking to default live position")
+                                seekToDefaultPosition()
+                                prepare()
+                                play()
+                                return
+                            }
                             
                             val ch = ChannelRepository.getChannelById(channelId)
                             val channelName = ch?.name ?: "Unknown"
@@ -808,13 +861,14 @@ class PlayerActivityExo : ComponentActivity() {
 
                             // Fallback otomatis dari HW ke SW jika terjadi error dekoder / audio sink
                             if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ||
                                 error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
                                 error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED) {
                                 
-                                val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
-                                val accelerationSetting = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
-                                if (accelerationSetting.contains("HW")) {
-                                    Log.w("PlayerActivityExo", "Codec/AudioTrack error detected ($accelerationSetting), switching to SW Software decoder fallback (transient).")
+                                val currentPrefs = getSharedPreferences("video_settings", MODE_PRIVATE)
+                                val currentAccel = currentPrefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)"
+                                if (!forceSwDecoderFallback && currentAccel.contains("HW")) {
+                                    Log.w("PlayerActivityExo", "Codec/AudioTrack error detected ($currentAccel), switching to SW Software decoder fallback (transient).")
                                     forceSwDecoderFallback = true
                                     runOnUiThread {
                                         android.widget.Toast.makeText(
@@ -823,7 +877,6 @@ class PlayerActivityExo : ComponentActivity() {
                                             android.widget.Toast.LENGTH_LONG
                                         ).show()
                                     }
-                                    // Re-initialize player
                                     releasePlayer()
                                     initializePlayer()
                                     return
@@ -859,14 +912,12 @@ class PlayerActivityExo : ComponentActivity() {
                                 return
                             }
 
-                            // If server denies stream with HTTP 403, treat as expired access.
+                            // If server denies stream with HTTP 403, check if account subscription is actually expired.
                             if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
                                 val hasHttp403 = generateSequence<Throwable>(error) { it.cause }
                                     .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 403 }
 
                                 if (hasHttp403) {
-                                    // Verify with real API before kicking to expired screen.
-                                    // HTTP 403 from CDN/stream can be geo-block or rate-limit, not necessarily subscription expired.
                                     lifecycleScope.launch {
                                         val reallyExpired = try {
                                             AuthRepository.probeExpiredFromLoginIfNeeded(
@@ -880,11 +931,45 @@ class PlayerActivityExo : ComponentActivity() {
                                             )
                                             finish()
                                         } else {
-                                            Log.w("PlayerActivityExo", "HTTP 403 from stream but API says NOT expired. Ignoring.")
+                                            Log.w("PlayerActivityExo", "HTTP 403 from stream but API says NOT expired. Will retry with fresh stream token.")
                                         }
                                     }
-                                    return
                                 }
+                            }
+
+                            // Auto-retry untuk gangguan jaringan/CDN/manifest sementara sebelum menyerah
+                            val isRetryableError = when (error.errorCode) {
+                                androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_TIMEOUT -> true
+                                else -> false
+                            }
+
+                            if (isRetryableError && autoRetryCount < MAX_AUTO_RETRIES) {
+                                autoRetryCount++
+                                val retryAttempt = autoRetryCount
+                                val delayMs = 1_500L * retryAttempt
+                                val retryChannelId = channelId
+                                Log.w("PlayerActivityExo", "Transient playback error (${error.errorCode}) on '$channelName' — auto-retry $retryAttempt/$MAX_AUTO_RETRIES in ${delayMs}ms")
+                                autoRetryJob?.cancel()
+                                autoRetryJob = lifecycleScope.launch {
+                                    delay(delayMs)
+                                    if (retryChannelId != channelId || isClosingPlayer || isFinishing) return@launch
+                                    if (retryAttempt >= 2) {
+                                        // Refresh stream URL/token dari backend jika percobaan pertama gagal
+                                        ChannelRepository.invalidateStreamInfoCache(retryChannelId)
+                                        initializePlayer(bypassCache = true)
+                                    } else {
+                                        exoPlayer?.prepare()
+                                        exoPlayer?.play()
+                                    }
+                                }
+                                return
                             }
                             
                             // Handle decoder errors specifically
@@ -898,12 +983,10 @@ class PlayerActivityExo : ComponentActivity() {
                                         android.widget.Toast.LENGTH_LONG
                                     ).show()
                                     
-                                    // Try to clear error state and retry
                                     try {
                                         exoPlayer?.stop()
                                         exoPlayer?.clearMediaItems()
                                         
-                                        // Small delay before showing list
                                         Handler(Looper.getMainLooper()).postDelayed({
                                             overlayController?.show()
                                         }, 500)
@@ -946,8 +1029,6 @@ class PlayerActivityExo : ComponentActivity() {
             // Set player to view
             playerView?.player = exoPlayer
             
-            // Create media source and start playback
-            val mediaSource = DrmPlaybackHelper.buildMediaSource(this, resolved)
             // Send online presence when starting playback from intent or initial load
             try {
                 presenceManager.sendOnlinePresence(resolved.name, resolved.url)
@@ -971,6 +1052,10 @@ class PlayerActivityExo : ComponentActivity() {
     }
     
     private fun releasePlayer() {
+        channelLoadJob?.cancel()
+        channelLoadJob = null
+        autoRetryJob?.cancel()
+        autoRetryJob = null
         if (isReleasingPlayer) return
         val player = exoPlayer ?: return
         isReleasingPlayer = true
@@ -996,9 +1081,8 @@ class PlayerActivityExo : ComponentActivity() {
             Log.e("PlayerActivityExo", "Error releasing player: ${e.message}", e)
         } finally {
             exoPlayer = null
+            activeDecoderMode = ""
             isReleasingPlayer = false
-            // If a previous initialization was ongoing/blocked, ensure the flag is cleared
-            isInitializingPlayer = false
         }
     }
 
@@ -1050,6 +1134,8 @@ class PlayerActivityExo : ComponentActivity() {
             return
         }
         try {
+            autoRetryJob?.cancel()
+            autoRetryCount = 0
             channelId = channel.id
             currentChannelIndex =
                 ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId).indexOfFirst { it.id == channelId }
@@ -1059,13 +1145,13 @@ class PlayerActivityExo : ComponentActivity() {
             
             presenceManager.stopHeartbeat()
 
-            // DRM & header HTTP berbeda per channel — rebuild player (bukan hanya ganti MediaItem).
             // Reset transient SW fallback when switching channel
-                                         forceSwDecoderFallback = false
-                                         releasePlayer()
-                                         initializePlayer()
-                                         
-                                         Log.d("PlayerActivityExo", "Channel switched successfully (player rebuilt)")
+            forceSwDecoderFallback = false
+            // Mute audio immediately while resolving/loading next channel; keep video frame on screen
+            exoPlayer?.volume = 0f
+            initializePlayer()
+            
+            Log.d("PlayerActivityExo", "Channel switch initiated for ${channel.name}")
             
         } catch (e: IllegalStateException) {
             Log.e("PlayerActivityExo", "Player state error when switching channel", e)

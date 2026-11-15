@@ -1457,6 +1457,7 @@ object ChannelRepository {
      * playlist tetap dipakai tombol refresh / sinkron agar grid bisa diisi ulang dari server.
      */
     fun clearAllChannels(context: Context) {
+        clearStreamInfoCache()
         customChannels.clear()
         sampleChannels.clear()
         sampleChannelsCleared = true
@@ -1611,6 +1612,7 @@ object ChannelRepository {
 
             customChannels.addAll(incoming)
             changed += incoming.size
+            clearStreamInfoCache()
 
             Log.d(
                 "ChannelRepository",
@@ -1620,10 +1622,64 @@ object ChannelRepository {
         }
     }
 
-    suspend fun fetchChannelStreamInfo(context: Context, channelId: Int): Channel? {
+    private const val STREAM_INFO_CACHE_TTL_MS = 5L * 60L * 1000L // 5 minutes
+
+    private data class CachedStreamInfo(
+        val streamUrl: String,
+        val drmLicenseUrl: String,
+        val cachedAtElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
+    ) {
+        fun isExpired(): Boolean =
+            (android.os.SystemClock.elapsedRealtime() - cachedAtElapsedMs) > STREAM_INFO_CACHE_TTL_MS
+    }
+
+    private val streamInfoCache = android.util.LruCache<Int, CachedStreamInfo>(64)
+
+    @Synchronized
+    fun getCachedStreamInfo(channelId: Int): Channel? {
+        val base = getChannelById(channelId) ?: return null
+        if (base.url.isNotBlank()) return base
+        val cached = streamInfoCache.get(channelId) ?: return null
+        if (cached.isExpired()) {
+            streamInfoCache.remove(channelId)
+            return null
+        }
+        return base.copy(url = cached.streamUrl, drmLicenseUrl = cached.drmLicenseUrl)
+    }
+
+    @Synchronized
+    private fun putCachedStreamInfo(channelId: Int, streamUrl: String, drmLicenseUrl: String) {
+        if (channelId <= 0 || streamUrl.isBlank()) return
+        streamInfoCache.put(channelId, CachedStreamInfo(streamUrl, drmLicenseUrl))
+    }
+
+    @Synchronized
+    fun invalidateStreamInfoCache(channelId: Int) {
+        if (channelId > 0) {
+            streamInfoCache.remove(channelId)
+        }
+    }
+
+    @Synchronized
+    fun clearStreamInfoCache() {
+        streamInfoCache.evictAll()
+    }
+
+    suspend fun fetchChannelStreamInfo(
+        context: Context,
+        channelId: Int,
+        bypassCache: Boolean = false
+    ): Channel? {
         val channel = getChannelById(channelId) ?: return null
         if (channelId < 1000000 || channel.source != SOURCE_ACCOUNT_PLAYLIST) {
             return channel
+        }
+
+        if (!bypassCache) {
+            val cachedChannel = getCachedStreamInfo(channelId)
+            if (cachedChannel != null && cachedChannel.url.isNotBlank()) {
+                return cachedChannel
+            }
         }
 
         val backendId = channelId - 1000000
@@ -1698,6 +1754,7 @@ object ChannelRepository {
                 }
 
                 val finalDrmLicenseUrl = DrmPlaybackHelper.resolveV216JsonDrmLicenseUrl(json)
+                putCachedStreamInfo(channelId, streamUrl, finalDrmLicenseUrl)
 
                 channel.copy(
                     url = streamUrl,

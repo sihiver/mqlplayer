@@ -8,7 +8,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
-import androidx.media3.common.MediaItem
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -18,7 +18,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import coil.load
 import com.sihiver.mqltv.model.Channel
+import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.repository.ChannelRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 class PlayerActivityRadio : ComponentActivity() {
@@ -36,6 +39,7 @@ class PlayerActivityRadio : ComponentActivity() {
 
     private var radioChannels: List<Channel> = emptyList()
     private var currentIndex = 0
+    private var radioLoadJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         overridePendingTransition(0, 0)
@@ -111,6 +115,12 @@ class PlayerActivityRadio : ComponentActivity() {
 
                     override fun onPlayerError(error: PlaybackException) {
                         Log.e(TAG, "ExoPlayer error: ${error.message}", error)
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                            seekToDefaultPosition()
+                            prepare()
+                            play()
+                            return
+                        }
                         tvStatus?.text = "Gagal memutar siaran"
                         visualizer?.setPlaying(false)
                     }
@@ -137,15 +147,35 @@ class PlayerActivityRadio : ComponentActivity() {
             imgBg?.setImageDrawable(null)
         }
 
-        val player = exoPlayer ?: return
-        try {
-            val mediaItem = MediaItem.fromUri(channel.url.trim())
-            player.setMediaItem(mediaItem)
-            player.prepare()
-            player.play()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error playing radio: ${e.message}", e)
-            tvStatus?.text = "Error: ${e.message}"
+        val targetId = channel.id
+        radioLoadJob?.cancel()
+        radioLoadJob = lifecycleScope.launch {
+            val resolved = try {
+                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityRadio, targetId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error resolving radio stream info", e)
+                null
+            } ?: channel
+
+            if (radioChannels.getOrNull(currentIndex)?.id != targetId) return@launch
+
+            val player = exoPlayer ?: return@launch
+            try {
+                if (resolved.url.isBlank()) {
+                    tvStatus?.text = "URL siaran kosong"
+                    visualizer?.setPlaying(false)
+                    return@launch
+                }
+                val mediaSource = DrmPlaybackHelper.buildMediaSource(this@PlayerActivityRadio, resolved)
+                player.setMediaSource(mediaSource)
+                player.prepare()
+                player.play()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error playing radio: ${e.message}", e)
+                tvStatus?.text = "Error: ${e.message}"
+            }
         }
     }
 

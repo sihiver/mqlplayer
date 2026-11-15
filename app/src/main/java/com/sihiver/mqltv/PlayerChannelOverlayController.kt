@@ -545,13 +545,13 @@ class PlayerChannelOverlayController(
 
         // Overlay is not visible
         when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                // Channel next
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                // Channel prev in active live category
                 changeChannelRelative(-1)
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                // Channel prev
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                // Channel next in active live category
                 changeChannelRelative(1)
                 return true
             }
@@ -569,14 +569,16 @@ class PlayerChannelOverlayController(
     }
 
     private fun changeChannelRelative(delta: Int) {
-        if (allChannels.isEmpty()) return
-        val currentIdx = allChannels.indexOfFirst { it.id == currentId }
+        val ordered = ChannelRepository.getChannelsOrderedForActiveLiveTab(activity, currentId)
+            .ifEmpty { allChannels }
+        if (ordered.isEmpty()) return
+        val currentIdx = ordered.indexOfFirst { it.id == currentId }
         val newIdx = if (currentIdx >= 0) {
-            (currentIdx + delta + allChannels.size) % allChannels.size
+            (currentIdx + delta + ordered.size) % ordered.size
         } else {
             0
         }
-        val target = allChannels[newIdx]
+        val target = ordered[newIdx]
         playChannelIfChanged(target)
     }
 

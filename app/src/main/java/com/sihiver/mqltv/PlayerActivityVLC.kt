@@ -78,6 +78,7 @@ class PlayerActivityVLC : ComponentActivity() {
     // Flag untuk HW→SW fallback: true = sudah pakai SW karena HW gagal di perangkat ini
     private var forceSoftwareDecoder: Boolean = false
     private var hwFallbackJob: Job? = null
+    private var channelSwitchJob: Job? = null
 
     private fun startExpiryWatcher() {
         expiryWatcherJob?.cancel()
@@ -421,6 +422,37 @@ class PlayerActivityVLC : ComponentActivity() {
         }
     }
 
+    private fun configureVlcMedia(media: Media, resolved: Channel, accelerationSetting: String) {
+        if (forceSoftwareDecoder) {
+            try {
+                media.setHWDecoderEnabled(false, false)
+            } catch (e: Exception) {
+                Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
+            }
+        } else {
+            applyHwDecoderToMedia(media, accelerationSetting)
+        }
+        media.addOption(":network-caching=1500")
+        media.addOption(":live-caching=1500")
+        val streamHeaders = DrmPlaybackHelper.parseStreamHeaders(resolved.drmLicenseUrl)
+        var hasUa = false
+        streamHeaders.forEach { (key, value) ->
+            if (key.isNotBlank() && value.isNotBlank() && !value.equals("null", ignoreCase = true) && !value.equals("none", ignoreCase = true)) {
+                when {
+                    key.equals("User-Agent", ignoreCase = true) -> {
+                        media.addOption(":http-user-agent=$value")
+                        hasUa = true
+                    }
+                    key.equals("Referer", ignoreCase = true) -> media.addOption(":http-referrer=$value")
+                    key.equals("Origin", ignoreCase = true) -> media.addOption(":http-origin=$value")
+                }
+            }
+        }
+        if (!hasUa) {
+            media.addOption(":http-user-agent=Mozilla/5.0 (Linux; Android 10; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        }
+    }
+
     private fun setPlayerAspectRatio(player: MediaPlayer?, ratio: String?) {
         try {
             player?.javaClass?.getMethod("setAspectRatio", String::class.java)?.invoke(player, ratio)
@@ -754,36 +786,7 @@ class PlayerActivityVLC : ComponentActivity() {
             vlcPlayer?.attachViews(videoLayout, null, false, false)
             
             val media = Media(libVLC, Uri.parse(resolved.url)).apply {
-                if (forceSoftwareDecoder) {
-                    // Paksa SW decoder via per-media API (menambahkan :no-mediacodec :no-iomx)
-                    try {
-                        setHWDecoderEnabled(false, false)
-                    } catch (e: Exception) {
-                        Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
-                    }
-                } else {
-                    // Coba HW decoder sesuai pengaturan pengguna
-                    applyHwDecoderToMedia(this, settings.acceleration)
-                }
-                addOption(":network-caching=1500")
-                addOption(":live-caching=1500")
-                val streamHeaders = DrmPlaybackHelper.parseStreamHeaders(resolved.drmLicenseUrl)
-                var hasUa = false
-                streamHeaders.forEach { (key, value) ->
-                    if (key.isNotBlank() && value.isNotBlank() && !value.equals("null", ignoreCase = true) && !value.equals("none", ignoreCase = true)) {
-                        when {
-                            key.equals("User-Agent", ignoreCase = true) -> {
-                                addOption(":http-user-agent=$value")
-                                hasUa = true
-                            }
-                            key.equals("Referer", ignoreCase = true) -> addOption(":http-referrer=$value")
-                            key.equals("Origin", ignoreCase = true) -> addOption(":http-origin=$value")
-                        }
-                    }
-                }
-                if (!hasUa) {
-                    addOption(":http-user-agent=Mozilla/5.0 (Linux; Android 10; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-                }
+                configureVlcMedia(this, resolved, settings.acceleration)
             }
 
             vlcPlayer?.media = media
@@ -848,6 +851,10 @@ class PlayerActivityVLC : ComponentActivity() {
     }
 
     private fun releasePlayer() {
+        channelSwitchJob?.cancel()
+        channelSwitchJob = null
+        hwFallbackJob?.cancel()
+        hwFallbackJob = null
         if (isReleasingPlayer) return
         isReleasingPlayer = true
         try {
@@ -878,167 +885,100 @@ class PlayerActivityVLC : ComponentActivity() {
     }
     
     private fun playChannel(ch: Channel) {
-        Log.d("PlayerActivityVLC", "playChannel called: ${ch.name}, URL: ${ch.url}")
-        
-        // Cegah double call
-        if (isChangingChannel) {
-            Log.d("PlayerActivityVLC", "Already changing channel, ignoring")
-            return
-        }
-        isChangingChannel = true
-        
-        isVideoReady = false
-        savedAudioTrack = -1
-        pendingPlay = false
-        
-        // Update channel info
-        channelId = ch.id
-        overlayController?.setCurrentChannelId(ch.id)
-        
-        // Di VLC 3.7.5+, re-attach ke SurfaceView yang sama bisa menyebabkan error 
-        // "connect: already connected (cur=1 req=2)" jika detach sebelumnya belum selesai di level BufferQueue.
-        // Solusinya: Jangan hancurkan vlcPlayer, cukup ganti Media-nya saja.
-        if (vlcPlayer != null && libVLC != null) {
-            try {
-                vlcPlayer?.stop()
-                
-                val media = Media(libVLC, Uri.parse(ch.url)).apply {
-                    if (forceSoftwareDecoder) {
-                        try {
-                            setHWDecoderEnabled(false, false)
-                        } catch (e: Exception) {
-                            Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
-                        }
-                    } else {
-                        val settings = readVideoSettings()
-                        applyHwDecoderToMedia(this, settings.acceleration)
-                    }
-                    addOption(":network-caching=1500")
-                    addOption(":live-caching=1500")
-                }
-                
-                vlcPlayer?.media = media
-                media.release()
-                
-                vlcPlayer?.play()
-                Log.d("PlayerActivityVLC", "Video playing (Media swapped)")
-                
-                // Fallback timer logic
-                if (!forceSoftwareDecoder) {
-                    hwFallbackJob?.cancel()
-                    hwFallbackJob = lifecycleScope.launch {
-                        delay(4_000L)
-                        if (!isVideoReady) {
-                            Log.w("PlayerActivityVLC", "HW decoder timeout (swap) — falling back to SW decoder")
-                            forceSoftwareDecoder = true
-                            // Reinisialisasi penuh karena ganti codec engine
-                            val playerToRelease = vlcPlayer
-                            val libToRelease = libVLC
-                            vlcPlayer = null
-                            libVLC = null
-                            try {
-                                playerToRelease?.apply {
-                                    volume = 0
-                                    try { setEventListener(null) } catch (_: Exception) {}
-                                    stop()
-                                    detachViews()
-                                }
-                            } catch (_: Exception) {}
-                            lifecycleScope.launch(Dispatchers.IO) {
-                                try {
-                                    playerToRelease?.release()
-                                    libToRelease?.release()
-                                } catch (_: Exception) {}
-                            }
-                            isReleasingPlayer = false
-                            initializePlayer()
-                        }
-                    }
-                }
-                isChangingChannel = false
-                return
-            } catch (e: Exception) {
-                Log.e("PlayerActivityVLC", "Error swapping media", e)
-                // Jika gagal swap, fallback ke full reinitialize
-            }
-        }
-        
-        // Fallback: Full reinitialize (seperti sebelumnya)
-        try {
-            vlcPlayer?.apply {
-                volume = 0
-                try {
-                    setEventListener(null)
-                } catch (_: Exception) {
-                }
-                stop()
-                detachViews()
-                release()
-            }
-            vlcPlayer = null
-            
-            libVLC?.release()
-            libVLC = null
-        } catch (e: Exception) {
-            Log.e("PlayerActivityVLC", "Error stopping player", e)
-        }
-        
-        // Delay lalu init baru
-        videoLayout.postDelayed({
-            isChangingChannel = false
-            initializePlayer()
-        }, 500) // Naikkan delay jadi 500ms agar BufferQueue sempat clear jika terpaksa re-init
-    }
-    
-    // Direct play untuk D-pad - sama seperti playChannel, full reinit
-    private fun playChannelDirect(ch: Channel) {
-        Log.d("PlayerActivityVLC", "playChannelDirect called: ${ch.name}, URL: ${ch.url}")
-
-        if (ch.id == channelId) {
+        if (ch.id == channelId && isVideoReady) {
             Log.d("PlayerActivityVLC", "Already on ${ch.name}, skip switch")
             return
         }
+        Log.d("PlayerActivityVLC", "playChannel called: ${ch.name}, id=${ch.id}")
 
-        // Cegah double call
-        if (isChangingChannel) {
-            Log.d("PlayerActivityVLC", "Already changing channel, ignoring")
-            return
-        }
+        channelSwitchJob?.cancel()
+        hwFallbackJob?.cancel()
         isChangingChannel = true
-        
         isVideoReady = false
         savedAudioTrack = -1
         pendingPlay = false
-        
-        // Update channel info
-        channelId = ch.id
-        overlayController?.setCurrentChannelId(ch.id)
-        
-        // Release SYNCHRONOUSLY di main thread
-        try {
-            vlcPlayer?.apply {
-                volume = 0
+
+        val targetId = ch.id
+        channelId = targetId
+        overlayController?.setCurrentChannelId(targetId)
+        presenceManager.stopHeartbeat()
+
+        channelSwitchJob = lifecycleScope.launch {
+            try {
+                val fetched = try {
+                    ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityVLC, targetId)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("PlayerActivityVLC", "Error fetching stream info for VLC switch", e)
+                    null
+                }
+                if (targetId != channelId) return@launch
+
+                if (fetched == null) {
+                    android.widget.Toast.makeText(
+                        this@PlayerActivityVLC,
+                        "Gagal memuat channel ${ch.name}",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    return@launch
+                }
+
+                val resolved = DrmPlaybackHelper.resolveChannelForPlayback(fetched)
+                ChannelRepository.addToRecentlyWatched(this@PlayerActivityVLC, resolved.id)
                 try {
-                    setEventListener(null)
+                    presenceManager.updateChannel(resolved.name, resolved.url)
                 } catch (_: Exception) {
                 }
-                stop()
-                detachViews()
-                release()
+
+                // Di VLC 3.7.5+, re-attach ke SurfaceView yang sama bisa menyebabkan error
+                // "connect: already connected (cur=1 req=2)" jika detach sebelumnya belum selesai di level BufferQueue.
+                // Solusinya: Jangan hancurkan vlcPlayer, cukup ganti Media-nya saja beserta semua HTTP header-nya.
+                if (vlcPlayer != null && libVLC != null) {
+                    try {
+                        val settings = readVideoSettings()
+                        vlcPlayer?.stop()
+                        val media = Media(libVLC, Uri.parse(resolved.url)).apply {
+                            configureVlcMedia(this, resolved, settings.acceleration)
+                        }
+                        vlcPlayer?.media = media
+                        media.release()
+                        vlcPlayer?.volume = 100
+                        applyAspectRatioSetting(vlcPlayer, settings.aspectRatio)
+                        vlcPlayer?.play()
+                        Log.d("PlayerActivityVLC", "Video playing (Media swapped with resolved URL & headers)")
+
+                        if (!forceSoftwareDecoder) {
+                            hwFallbackJob?.cancel()
+                            hwFallbackJob = lifecycleScope.launch {
+                                delay(4_000L)
+                                if (!isVideoReady) {
+                                    Log.w("PlayerActivityVLC", "HW decoder timeout (swap) — falling back to SW decoder")
+                                    fallbackToSoftwareDecoder()
+                                }
+                            }
+                        }
+                        return@launch
+                    } catch (e: Exception) {
+                        Log.e("PlayerActivityVLC", "Error swapping media, falling back to full re-init", e)
+                    }
+                }
+
+                // Fallback jika vlcPlayer belum ada atau gagal swap
+                releasePlayer()
+                delay(300L)
+                if (targetId == channelId) {
+                    setupPlayerWithChannel(resolved)
+                }
+            } finally {
+                isChangingChannel = false
             }
-            vlcPlayer = null
-            
-            libVLC?.release()
-            libVLC = null
-        } catch (e: Exception) {
-            Log.e("PlayerActivityVLC", "Error stopping player", e)
         }
-        
-        // Delay lalu init baru
-        videoLayout.postDelayed({
-            isChangingChannel = false
-            initializePlayer()
-        }, 300)
+    }
+    
+    // Direct play untuk D-pad / nomor channel — delegasikan ke playChannel agar URL ter-resolve & in-place swap
+    private fun playChannelDirect(ch: Channel) {
+        playChannel(ch)
     }
     
     private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {

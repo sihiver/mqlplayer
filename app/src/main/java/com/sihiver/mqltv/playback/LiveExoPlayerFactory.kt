@@ -109,6 +109,12 @@ object LiveExoPlayerFactory {
 
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         presenceManager.stopHeartbeat()
+                        if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                            seekToDefaultPosition()
+                            prepare()
+                            play()
+                            return
+                        }
                         if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
                             val hasHttp403 = generateSequence<Throwable>(error) { it.cause }
                                 .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 403 }
@@ -131,12 +137,12 @@ object LiveExoPlayerFactory {
             }
 
         try {
-            presenceManager.sendOnlinePresence(channel.name, channel.url)
+            presenceManager.sendOnlinePresence(playbackChannel.name, playbackChannel.url)
         } catch (_: Exception) {
         }
 
-        val mediaItem = DrmPlaybackHelper.createMediaItem(playbackChannel)
-        exo.setMediaItem(mediaItem)
+        val mediaSource = DrmPlaybackHelper.buildMediaSource(context, playbackChannel)
+        exo.setMediaSource(mediaSource)
         exo.prepare()
         return exo
     }
