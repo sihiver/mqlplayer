@@ -555,11 +555,9 @@ class PlayerChannelOverlayController(
         adapter.setCurrentId(currentId)
         launcher.play(channel)
         val idx = allChannels.indexOf(channel)
-        if (!isVisible()) {
-            showInfoOnly(channel, idx)
-        } else {
-            infoCard?.visibility = View.GONE
-        }
+        // Selecting a channel from the list closes the overlay and shows the info banner.
+        if (isVisible()) hide()
+        showInfoOnly(channel, idx)
     }
 
     private var backConsumedOnDown = false

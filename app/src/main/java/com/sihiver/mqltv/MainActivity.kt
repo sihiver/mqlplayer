@@ -1,9 +1,10 @@
 package com.sihiver.mqltv
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.sihiver.mqltv.repository.AuthRepository
@@ -60,14 +61,22 @@ class MainActivity : FragmentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    private var lastBackPressedAt = 0L
+    private var exitToast: Toast? = null
+
     override fun onBackPressed() {
-        AlertDialog.Builder(this)
-            .setTitle("Keluar aplikasi?")
-            .setMessage("Tekan Keluar untuk menutup aplikasi.")
-            .setPositiveButton("Keluar") { _, _ ->
-                finish()
-            }
-            .setNegativeButton("Batal", null)
-            .show()
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBackPressedAt < EXIT_BACK_INTERVAL_MS) {
+            exitToast?.cancel()
+            finish()
+            return
+        }
+        lastBackPressedAt = now
+        exitToast?.cancel()
+        exitToast = Toast.makeText(this, "Tekan KEMBALI sekali lagi untuk keluar", Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    companion object {
+        private const val EXIT_BACK_INTERVAL_MS = 2000L
     }
 }
