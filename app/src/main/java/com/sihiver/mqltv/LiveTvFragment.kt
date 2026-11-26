@@ -32,6 +32,10 @@ class LiveTvFragment : Fragment() {
     companion object {
         private const val CAT_ALL = "__ALL__"
         private const val ARG_IS_RADIO_MODE = "is_radio_mode"
+        private const val GRID_SPAN_COUNT = 6
+        private const val DPAD_REPEAT_THROTTLE_MS = 150L
+        private const val FOCUS_RETRY_DELAY_MS = 45L
+        private const val MAX_FOCUS_RETRIES = 12
 
         @JvmStatic
         fun newInstance(isRadioMode: Boolean = false): LiveTvFragment {
@@ -58,7 +62,10 @@ class LiveTvFragment : Fragment() {
     private var lastFocusedGridPosition = 0
     private var categoryUnlocked = false
     private var pendingGridFocusPos = RecyclerView.NO_POSITION
+    private var gridFocusRetryCount = 0
     private var pendingGridFocusRunnable: Runnable? = null
+    private var lastDirectionalNavAtMs = 0L
+    private var lastDirectionalNavKey = KeyEvent.KEYCODE_UNKNOWN
 
     private val categoryKeys = ArrayList<String>()
     private val categoryLabels = ArrayList<String>()
@@ -97,6 +104,12 @@ class LiveTvFragment : Fragment() {
         }
         settingsBtn?.setOnKeyListener { _, keyCode, event ->
             if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+            ) {
+                return@setOnKeyListener true
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 unlockAndFocusCategory()
                 return@setOnKeyListener true
@@ -127,6 +140,8 @@ class LiveTvFragment : Fragment() {
         categoryList?.apply {
             layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
             setHasFixedSize(false)
+            setItemViewCacheSize(12)
+            itemAnimator = null
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             val adapter = LiveTvCategoryAdapter { pos -> applyCategory(appContext, pos) }
             categoryAdapter = adapter
@@ -136,13 +151,25 @@ class LiveTvFragment : Fragment() {
                 override fun onChildViewAttachedToWindow(view: View) {
                     view.setOnKeyListener { _, keyCode, event ->
                         if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                        val repeat = event.repeatCount
                         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                             settingsBtn?.requestFocus()
                             return@setOnKeyListener true
                         }
                         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                             categoryAdapter?.flushPendingSelection()
+                            lockCategoryFocus()
                             focusGridPosition(0)
+                            return@setOnKeyListener true
+                        }
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                            if (shouldThrottleDirectionalNav(keyCode, repeat, event.eventTime)) return@setOnKeyListener true
+                            moveCategoryFocusByDelta(-1)
+                            return@setOnKeyListener true
+                        }
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                            if (shouldThrottleDirectionalNav(keyCode, repeat, event.eventTime)) return@setOnKeyListener true
+                            moveCategoryFocusByDelta(1)
                             return@setOnKeyListener true
                         }
                         false
@@ -157,63 +184,37 @@ class LiveTvFragment : Fragment() {
 
         grid = v.findViewById(R.id.live_tv_grid)
         grid?.apply {
-            layoutManager = GridLayoutManager(context, 6)
+            layoutManager = GridLayoutManager(context, GRID_SPAN_COUNT)
             setHasFixedSize(false)
             setItemViewCacheSize(24)
+            itemAnimator = null
             clipToPadding = false
             val d = dpToPx(v)
             addItemDecoration(GridSpacingItemDecoration(d, d, d))
             preserveFocusAfterLayout = true
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            isFocusable = true
+            isFocusableInTouchMode = true
             val adapter = LiveTvChannelGridAdapter()
             adapter.onChannelFocusChanged = { pos, _ ->
                 lastFocusedGridPosition = pos
+                pendingGridFocusPos = RecyclerView.NO_POSITION
+                pendingGridFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingGridFocusRunnable = null
             }
             gridAdapter = adapter
             this.adapter = adapter
 
             TopFade.attach(this, 28f * resources.displayMetrics.density)
 
+            val gridKeyListener = View.OnKeyListener { _, keyCode, event ->
+                handleGridKeyEvent(keyCode, event)
+            }
+            setOnKeyListener(gridKeyListener)
+
             addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
                 override fun onChildViewAttachedToWindow(view: View) {
-                    view.setOnKeyListener { v1, keyCode, event ->
-                        if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                        val lm = grid?.layoutManager as? GridLayoutManager ?: return@setOnKeyListener false
-                        val spanCount = Math.max(1, lm.spanCount)
-                        val pos = grid?.getChildAdapterPosition(v1) ?: RecyclerView.NO_POSITION
-                        if (pos == RecyclerView.NO_POSITION) return@setOnKeyListener false
-                        val count = gridAdapter?.itemCount ?: 0
-
-                        when (keyCode) {
-                            KeyEvent.KEYCODE_DPAD_UP -> {
-                                if (pos < spanCount) {
-                                    unlockAndFocusCategory()
-                                    return@setOnKeyListener true
-                                } else {
-                                    navigateGrid(pos, -spanCount)
-                                    return@setOnKeyListener true
-                                }
-                            }
-                            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                                val target = pos + spanCount
-                                if (target < count) {
-                                    navigateGrid(pos, spanCount)
-                                }
-                                return@setOnKeyListener true
-                            }
-                            KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                if (pos % spanCount == 0) {
-                                    return@setOnKeyListener true
-                                }
-                            }
-                            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                if (pos % spanCount == spanCount - 1 || pos + 1 >= count) {
-                                    return@setOnKeyListener true
-                                }
-                            }
-                        }
-                        false
-                    }
+                    view.setOnKeyListener(gridKeyListener)
                 }
 
                 override fun onChildViewDetachedFromWindow(view: View) {
@@ -268,6 +269,7 @@ class LiveTvFragment : Fragment() {
     @SuppressLint("SetTextI18n")
     private fun applyCategory(context: Context, position: Int) {
         if (position < 0 || position >= categoryKeys.size) return
+        val prevCategoryPos = selectedCategoryPosition
         categoryAdapter?.setSelected(position)
         selectedCategoryPosition = position
 
@@ -275,7 +277,12 @@ class LiveTvFragment : Fragment() {
 
         if (title != null && position < categoryLabels.size) {
             val label = categoryLabels[position]
-            title?.text = if ("ALL CHANNELS".equals(label, ignoreCase = true)) "Semua Saluran" else label
+            title?.text = if ("ALL CHANNELS".equals(label, ignoreCase = true)) {
+                val isRadioMode = arguments?.getBoolean(ARG_IS_RADIO_MODE, false) ?: false
+                if (isRadioMode) "Semua Radio" else "Semua Saluran"
+            } else {
+                label
+            }
         }
 
         val base = allChannels
@@ -305,6 +312,13 @@ class LiveTvFragment : Fragment() {
 
         countText?.text = "· ${out.size} Saluran"
         gridAdapter?.submit(out)
+        if (position != prevCategoryPos) {
+            lastFocusedGridPosition = 0
+            pendingGridFocusPos = RecyclerView.NO_POSITION
+            pendingGridFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingGridFocusRunnable = null
+            grid?.scrollToPosition(0)
+        }
     }
 
     override fun onResume() {
@@ -321,66 +335,282 @@ class LiveTvFragment : Fragment() {
         }, 80)
     }
 
-    private fun focusGridPosition(targetPos: Int, retryCount: Int = 0) {
+    private fun shouldThrottleDirectionalNav(key: Int, repeat: Int, eventTime: Long): Boolean {
+        if (repeat <= 0) {
+            lastDirectionalNavKey = key
+            lastDirectionalNavAtMs = eventTime
+            return false
+        }
+        if (key != lastDirectionalNavKey) {
+            lastDirectionalNavKey = key
+            lastDirectionalNavAtMs = eventTime
+            return false
+        }
+        if (eventTime - lastDirectionalNavAtMs < DPAD_REPEAT_THROTTLE_MS) {
+            return true
+        }
+        lastDirectionalNavAtMs = eventTime
+        return false
+    }
+
+    private fun moveCategoryFocusByDelta(delta: Int) {
+        val cl = categoryList ?: return
+        val adapter = categoryAdapter ?: return
+        val count = adapter.itemCount
+        if (count <= 0) return
+
+        val focused = activity?.currentFocus
+        var current = RecyclerView.NO_POSITION
+        if (focused != null) {
+            val itemView = cl.findContainingItemView(focused)
+            if (itemView != null) current = cl.getChildAdapterPosition(itemView)
+        }
+        if (current == RecyclerView.NO_POSITION) current = selectedCategoryPosition
+        if (current < 0) current = 0
+
+        val next = current + delta
+        if (next !in 0 until count) return
+
+        val lm = cl.layoutManager
+        var stepPx = 0
+        val refChild = (if (focused != null) cl.findContainingItemView(focused) else null)
+            ?: if (cl.childCount > 0) cl.getChildAt(0) else null
+        if (refChild != null && lm != null) {
+            stepPx = lm.getDecoratedMeasuredWidth(refChild)
+        }
+        if (stepPx <= 0) {
+            stepPx = Math.round(120f * resources.displayMetrics.density)
+        }
+
+        var vh = cl.findViewHolderForAdapterPosition(next)
+        if (vh == null) {
+            cl.scrollBy(if (delta > 0) stepPx else -stepPx, 0)
+            vh = cl.findViewHolderForAdapterPosition(next)
+        }
+
+        val itemView = vh?.itemView
+        if (itemView != null) {
+            val itemLeft = lm?.getDecoratedLeft(itemView) ?: itemView.left
+            val itemRight = lm?.getDecoratedRight(itemView) ?: itemView.right
+            val minLeft = cl.paddingLeft
+            val maxRight = cl.width - cl.paddingRight
+
+            if (itemLeft < minLeft) {
+                cl.scrollBy(itemLeft - minLeft, 0)
+            } else if (itemRight > maxRight) {
+                cl.scrollBy(itemRight - maxRight, 0)
+            }
+
+            if (itemView.requestFocus()) {
+                return
+            }
+        }
+
+        cl.scrollToPosition(next)
+        cl.post {
+            cl.findViewHolderForAdapterPosition(next)?.itemView?.requestFocus()
+        }
+    }
+
+    private fun handleGridKeyEvent(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (keyCode != KeyEvent.KEYCODE_DPAD_UP &&
+            keyCode != KeyEvent.KEYCODE_DPAD_DOWN &&
+            keyCode != KeyEvent.KEYCODE_DPAD_LEFT &&
+            keyCode != KeyEvent.KEYCODE_DPAD_RIGHT
+        ) {
+            return false
+        }
+        val g = grid ?: return false
+        val count = gridAdapter?.itemCount ?: 0
+        if (count <= 0) return false
+
+        if (shouldThrottleDirectionalNav(keyCode, event.repeatCount, event.eventTime)) {
+            return true
+        }
+
+        val focused = activity?.currentFocus
+        if (focused == g) {
+            val startPos = if (lastFocusedGridPosition in 0 until count) lastFocusedGridPosition else 0
+            focusGridPosition(startPos)
+            return true
+        }
+
+        var current = getGridAdapterPositionForView(focused)
+        if (current == RecyclerView.NO_POSITION) {
+            current = lastFocusedGridPosition
+        }
+        if (current !in 0 until count) {
+            current = 0
+        }
+
+        val lm = g.layoutManager
+        val spanCount = if (lm is GridLayoutManager) Math.max(1, lm.spanCount) else GRID_SPAN_COUNT
+
+        val next = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (current < spanCount) {
+                    g.scrollToPosition(0)
+                    unlockAndFocusCategory()
+                    return true
+                }
+                current - spanCount
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                val curRow = current / spanCount
+                val lastRow = (count - 1) / spanCount
+                if (curRow >= lastRow) {
+                    ensureGridItemFullyVisible(lm, current)
+                    return true
+                }
+                minOf(current + spanCount, count - 1)
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (current % spanCount == 0) return true
+                current - 1
+            }
+            else -> {
+                if (current % spanCount == spanCount - 1 || current + 1 >= count) return true
+                current + 1
+            }
+        }
+
+        moveGridFocusToTarget(lm, focused, current, next)
+        return true
+    }
+
+    private fun moveGridFocusToTarget(
+        lm: RecyclerView.LayoutManager?,
+        focused: View?,
+        current: Int,
+        next: Int
+    ) {
+        val g = grid ?: return
+
+        var stepPx = 0
+        val refChild = (if (focused != null) g.findContainingItemView(focused) else null)
+            ?: if (g.childCount > 0) g.getChildAt(0) else null
+        if (refChild != null && lm != null) {
+            stepPx = lm.getDecoratedMeasuredHeight(refChild)
+        } else if (refChild != null) {
+            val lp = refChild.layoutParams as? RecyclerView.LayoutParams
+            stepPx = refChild.height + (lp?.let { it.topMargin + it.bottomMargin } ?: 0)
+        }
+        if (stepPx <= 0) {
+            stepPx = Math.round(160f * resources.displayMetrics.density)
+        }
+
+        var vh = g.findViewHolderForAdapterPosition(next)
+        if (vh == null && next != current) {
+            g.scrollBy(0, if (next > current) stepPx else -stepPx)
+            vh = g.findViewHolderForAdapterPosition(next)
+        }
+
+        val itemView = vh?.itemView
+        if (itemView != null) {
+            alignGridItemWithinViewport(lm, itemView)
+            if (itemView.requestFocus()) {
+                lastFocusedGridPosition = next
+                pendingGridFocusPos = RecyclerView.NO_POSITION
+                pendingGridFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingGridFocusRunnable = null
+                lockCategoryFocus()
+                return
+            }
+        }
+
+        focusGridPosition(next)
+    }
+
+    private fun ensureGridItemFullyVisible(lm: RecyclerView.LayoutManager?, position: Int) {
+        val g = grid ?: return
+        val vh = g.findViewHolderForAdapterPosition(position)
+        if (vh?.itemView != null) {
+            alignGridItemWithinViewport(lm, vh.itemView)
+        }
+    }
+
+    private fun alignGridItemWithinViewport(lm: RecyclerView.LayoutManager?, itemView: View) {
+        val g = grid ?: return
+        val itemTop: Int
+        val itemBottom: Int
+        if (lm != null) {
+            itemTop = lm.getDecoratedTop(itemView)
+            itemBottom = lm.getDecoratedBottom(itemView)
+        } else {
+            val lp = itemView.layoutParams as? RecyclerView.LayoutParams
+            val topMargin = lp?.topMargin ?: 0
+            val bottomMargin = lp?.bottomMargin ?: 0
+            itemTop = itemView.top - topMargin
+            itemBottom = itemView.bottom + bottomMargin
+        }
+        val minTop = g.paddingTop
+        val maxBottom = g.height - g.paddingBottom
+
+        if (itemTop < minTop) {
+            g.scrollBy(0, itemTop - minTop)
+        } else if (itemBottom > maxBottom) {
+            g.scrollBy(0, itemBottom - maxBottom)
+        }
+    }
+
+    private fun getGridAdapterPositionForView(v: View?): Int {
+        val g = grid ?: return RecyclerView.NO_POSITION
+        if (v == null) return RecyclerView.NO_POSITION
+        val itemView = g.findContainingItemView(v) ?: return RecyclerView.NO_POSITION
+        return g.getChildAdapterPosition(itemView)
+    }
+
+    private fun focusGridPosition(targetPos: Int) {
         val g = grid ?: return
         val count = gridAdapter?.itemCount ?: 0
         if (count <= 0) return
         val pos = targetPos.coerceIn(0, count - 1)
 
+        pendingGridFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingGridFocusRunnable = null
+        pendingGridFocusPos = pos
+        lastFocusedGridPosition = pos
+        gridFocusRetryCount = 0
+
         g.scrollToPosition(pos)
+        g.post { requestGridFocusForPosition(pos) }
+    }
+
+    private fun requestGridFocusForPosition(pos: Int) {
+        val g = grid ?: return
+        if (pos != pendingGridFocusPos) return
+
         val vh = g.findViewHolderForAdapterPosition(pos)
-        if (vh?.itemView != null && vh.itemView.requestFocus()) {
-            lastFocusedGridPosition = pos
-            lockCategoryFocus()
-            return
+        if (vh?.itemView != null) {
+            alignGridItemWithinViewport(g.layoutManager, vh.itemView)
+            if (vh.itemView.requestFocus()) {
+                gridFocusRetryCount = 0
+                pendingGridFocusPos = RecyclerView.NO_POSITION
+                pendingGridFocusRunnable = null
+                lastFocusedGridPosition = pos
+                lockCategoryFocus()
+                return
+            }
         }
 
-        if (retryCount < 10) {
-            g.postDelayed({
-                focusGridPosition(pos, retryCount + 1)
-            }, 30L + (retryCount * 10L))
+        if (gridFocusRetryCount < MAX_FOCUS_RETRIES) {
+            gridFocusRetryCount++
+            g.scrollToPosition(pos)
+            val r = Runnable { requestGridFocusForPosition(pos) }
+            pendingGridFocusRunnable = r
+            mainHandler.postDelayed(r, FOCUS_RETRY_DELAY_MS)
         } else {
+            gridFocusRetryCount = 0
+            pendingGridFocusPos = RecyclerView.NO_POSITION
+            pendingGridFocusRunnable = null
             val first = g.getChildAt(0)
             if (first != null && first.requestFocus()) {
-                lastFocusedGridPosition = 0
+                val adapterPos = g.getChildAdapterPosition(first)
+                if (adapterPos != RecyclerView.NO_POSITION) lastFocusedGridPosition = adapterPos
                 lockCategoryFocus()
             }
         }
-    }
-
-    private fun navigateGrid(fromPos: Int, delta: Int): Boolean {
-        val g = grid ?: return false
-        val count = gridAdapter?.itemCount ?: 0
-        if (count <= 0) return false
-        val target = (fromPos + delta).coerceIn(0, count - 1)
-
-        pendingGridFocusRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingGridFocusPos = target
-
-        val vh = g.findViewHolderForAdapterPosition(target)
-        if (vh?.itemView != null && vh.itemView.requestFocus()) {
-            pendingGridFocusPos = RecyclerView.NO_POSITION
-            return true
-        }
-
-        g.scrollToPosition(target)
-        val r = Runnable {
-            if (pendingGridFocusPos != target) return@Runnable
-            val targetVh = g.findViewHolderForAdapterPosition(target)
-            if (targetVh?.itemView != null && targetVh.itemView.requestFocus()) {
-                pendingGridFocusPos = RecyclerView.NO_POSITION
-            } else {
-                g.postDelayed({
-                    if (pendingGridFocusPos == target) {
-                        g.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus()
-                        pendingGridFocusPos = RecyclerView.NO_POSITION
-                    }
-                }, 30)
-            }
-        }
-        pendingGridFocusRunnable = r
-        g.post(r)
-        return true
     }
 
     private fun lockCategoryFocus() {

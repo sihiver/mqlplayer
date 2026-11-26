@@ -116,7 +116,18 @@ class PlayerChannelOverlayController(
             layoutManager = LinearLayoutManager(activity, LinearLayoutManager.VERTICAL, false)
             adapter = this@PlayerChannelOverlayController.adapter
             setHasFixedSize(false)
+            setItemViewCacheSize(18)
+            itemAnimator = null
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+
+        header?.apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+        }
+        categoryText?.apply {
             isFocusable = false
             isFocusableInTouchMode = false
         }
@@ -317,6 +328,26 @@ class PlayerChannelOverlayController(
     private var focusedAdapterPosition = RecyclerView.NO_POSITION
     private var focusRetryCount = 0
     private var pendingFocusRunnable: Runnable? = null
+    private var lastDirectionalNavAtMs = 0L
+    private var lastDirectionalNavKey = KeyEvent.KEYCODE_UNKNOWN
+
+    private fun shouldThrottleDirectionalNav(key: Int, repeat: Int, eventTime: Long): Boolean {
+        if (repeat <= 0) {
+            lastDirectionalNavKey = key
+            lastDirectionalNavAtMs = eventTime
+            return false
+        }
+        if (key != lastDirectionalNavKey) {
+            lastDirectionalNavKey = key
+            lastDirectionalNavAtMs = eventTime
+            return false
+        }
+        if (eventTime - lastDirectionalNavAtMs < 150L) {
+            return true
+        }
+        lastDirectionalNavAtMs = eventTime
+        return false
+    }
 
     private fun prevCategory() {
         if (categories.isEmpty()) return
@@ -409,10 +440,20 @@ class PlayerChannelOverlayController(
         if (count <= 0) return
 
         val currentFocus = activity.currentFocus
+        if (currentFocus == l) {
+            var startPos = focusedAdapterPosition
+            if (startPos == RecyclerView.NO_POSITION) startPos = adapter.findPositionById(currentId)
+            if (startPos == RecyclerView.NO_POSITION) startPos = 0
+            focusAdapterPosition(startPos)
+            return
+        }
+
         var current = RecyclerView.NO_POSITION
-        if (currentFocus != null && l.findContainingItemView(currentFocus) != null) {
+        if (currentFocus != null) {
             val item = l.findContainingItemView(currentFocus)
-            current = l.getChildAdapterPosition(item ?: currentFocus)
+            if (item != null) {
+                current = l.getChildAdapterPosition(item)
+            }
         }
         if (current == RecyclerView.NO_POSITION) {
             current = focusedAdapterPosition
@@ -424,7 +465,53 @@ class PlayerChannelOverlayController(
             current = 0
         }
 
-        val next = (current + delta).coerceIn(0, count - 1)
+        val next = current + delta
+        if (next !in 0 until count) {
+            return
+        }
+
+        var stepPx = 0
+        val refChild = (if (currentFocus != null) l.findContainingItemView(currentFocus) else null)
+            ?: if (l.childCount > 0) l.getChildAt(0) else null
+        if (refChild != null) {
+            val lp = refChild.layoutParams as? RecyclerView.LayoutParams
+            stepPx = refChild.height + (lp?.let { it.topMargin + it.bottomMargin } ?: 0)
+        }
+        if (stepPx <= 0) {
+            stepPx = Math.round(56f * activity.resources.displayMetrics.density)
+        }
+
+        var vh = l.findViewHolderForAdapterPosition(next)
+        if (vh == null) {
+            l.scrollBy(0, if (delta > 0) stepPx else -stepPx)
+            vh = l.findViewHolderForAdapterPosition(next)
+        }
+
+        val itemView = vh?.itemView
+        if (itemView != null) {
+            val lp = itemView.layoutParams as? RecyclerView.LayoutParams
+            val topMargin = lp?.topMargin ?: 0
+            val bottomMargin = lp?.bottomMargin ?: 0
+            val itemTop = itemView.top - topMargin
+            val itemBottom = itemView.bottom + bottomMargin
+            val minTop = l.paddingTop
+            val maxBottom = l.height - l.paddingBottom
+
+            if (itemTop < minTop) {
+                l.scrollBy(0, itemTop - minTop)
+            } else if (itemBottom > maxBottom) {
+                l.scrollBy(0, itemBottom - maxBottom)
+            }
+
+            if (itemView.requestFocus()) {
+                focusedAdapterPosition = next
+                pendingFocusPosition = RecyclerView.NO_POSITION
+                pendingFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingFocusRunnable = null
+                return
+            }
+        }
+
         focusAdapterPosition(next)
     }
 
@@ -522,20 +609,25 @@ class PlayerChannelOverlayController(
 
         // Overlay is visible
         if (isVisible()) {
+            val repeat = event.repeatCount
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (shouldThrottleDirectionalNav(keyCode, repeat, event.eventTime)) return true
                     prevCategory()
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (shouldThrottleDirectionalNav(keyCode, repeat, event.eventTime)) return true
                     nextCategory()
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (shouldThrottleDirectionalNav(keyCode, repeat, event.eventTime)) return true
                     moveFocusByDelta(-1)
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (shouldThrottleDirectionalNav(keyCode, repeat, event.eventTime)) return true
                     moveFocusByDelta(1)
                     return true
                 }
