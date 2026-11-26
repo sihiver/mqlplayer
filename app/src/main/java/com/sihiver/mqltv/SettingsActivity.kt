@@ -20,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.sihiver.mqltv.repository.ChannelRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +89,7 @@ class SettingsActivity : FragmentActivity() {
         val menuWallpaper = findViewById<Button>(R.id.menu_wallpaper)
         val menuVlc = findViewById<Button>(R.id.menu_vlc)
         val btnAccount = findViewById<Button?>(R.id.btn_account)
+        val btnRefreshPlaylist = findViewById<Button?>(R.id.btn_refresh_playlist)
         val btnCheckUpdate = findViewById<Button>(R.id.btn_check_update)
 
         val contentGeneral = findViewById<View>(R.id.content_general)
@@ -201,6 +203,35 @@ class SettingsActivity : FragmentActivity() {
                         return@setOnKeyListener true
                     }
                     if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        (btnRefreshPlaylist ?: btnAccount)?.requestFocus()
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+        }
+
+        btnRefreshPlaylist?.apply {
+            setOnClickListener {
+                if (!isEnabled) return@setOnClickListener
+                isEnabled = false
+                text = "Memuat Ulang..."
+                Toast.makeText(this@SettingsActivity, "Memperbarui daftar saluran...", Toast.LENGTH_SHORT).show()
+                ChannelRepository.warmUpOrRevalidateAsync(applicationContext, force = true) { ok, count ->
+                    isEnabled = true
+                    text = "Muat Ulang Saluran"
+                    if (isFinishing || isDestroyed) return@warmUpOrRevalidateAsync
+                    val msg = if (ok) "Daftar saluran diperbarui ($count saluran)" else "Gagal memperbarui saluran. Periksa koneksi."
+                    Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+            setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        menuVlc?.requestFocus()
+                        return@setOnKeyListener true
+                    }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                         btnAccount?.requestFocus()
                         return@setOnKeyListener true
                     }
@@ -216,7 +247,7 @@ class SettingsActivity : FragmentActivity() {
             setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                        menuVlc?.requestFocus()
+                        (btnRefreshPlaylist ?: menuVlc)?.requestFocus()
                         return@setOnKeyListener true
                     }
                     if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {

@@ -43,6 +43,7 @@ class LoginActivity : ComponentActivity() {
             val expiresAtMillis: Long,
             val isExpired: Boolean,
             val playlistId: Long = -1L,
+            val refreshToken: String = "",
         ) : LoginResult()
 
         data class Expired(
@@ -54,6 +55,7 @@ class LoginActivity : ComponentActivity() {
             val message: String,
             val playlistUrl: String = "",
             val playlistId: Long = -1L,
+            val refreshToken: String = "",
         ) : LoginResult()
 
         data class Error(val message: String) : LoginResult()
@@ -154,6 +156,11 @@ class LoginActivity : ComponentActivity() {
 
             when (result) {
                 is LoginResult.Success -> {
+                    val prevUser = AuthRepository.getUsername(this@LoginActivity)
+                    val prevBase = AuthRepository.getServerBaseUrl(this@LoginActivity)
+                    val switchedAccount = (prevUser.isNotBlank() && !prevUser.equals(result.username, ignoreCase = true)) ||
+                        (prevBase.isNotBlank() && !prevBase.equals(result.serverBaseUrl, ignoreCase = true))
+
                     AuthRepository.savePassword(this@LoginActivity, password)
                     AuthRepository.saveSession(
                         context = this@LoginActivity,
@@ -165,11 +172,20 @@ class LoginActivity : ComponentActivity() {
                         expiresAtMillis = result.expiresAtMillis,
                         isExpiredServer = result.isExpired,
                         playlistId = result.playlistId,
+                        refreshToken = result.refreshToken,
                     )
 
+                    ChannelRepository.clearAllChannels(this@LoginActivity)
+                    if (switchedAccount) {
+                        ChannelRepository.clearRecentlyWatchedAndFavorites(this@LoginActivity)
+                    }
                     ChannelRepository.clearPlaylistUrls(this@LoginActivity)
                     ChannelRepository.addPlaylistUrl(this@LoginActivity, result.playlistUrl)
                     ChannelRepository.removeDefaultSamplePlaylistForLoggedInUser(this@LoginActivity)
+
+                    if (!result.isExpired) {
+                        ChannelRepository.warmUpOrRevalidateAsync(applicationContext, force = true)
+                    }
 
                     if (result.isExpired) {
                         startActivity(Intent(this@LoginActivity, ExpiredActivity::class.java))
@@ -191,8 +207,10 @@ class LoginActivity : ComponentActivity() {
                         expiresAtMillis = result.expiresAtMillis,
                         isExpiredServer = true,
                         playlistId = result.playlistId,
+                        refreshToken = result.refreshToken,
                     )
 
+                    ChannelRepository.clearAllChannels(this@LoginActivity)
                     if (result.playlistUrl.isNotBlank()) {
                         ChannelRepository.clearPlaylistUrls(this@LoginActivity)
                         ChannelRepository.addPlaylistUrl(this@LoginActivity, result.playlistUrl)
@@ -303,6 +321,7 @@ class LoginActivity : ComponentActivity() {
             }
 
             val appKey = json.optString("token", "").trim()
+            val refreshToken = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
             if (appKey.isBlank()) {
                 return@withContext LoginResult.Error("Response tidak valid: token kosong")
             }
@@ -314,7 +333,7 @@ class LoginActivity : ComponentActivity() {
             val expiresAtMillis = AuthRepository.parseExpiresAtMillis(expiresAtRaw)
             val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
 
-            val fullPlaylistUrl = "$usedBaseUrl/api/channels?limit=1000"
+            val fullPlaylistUrl = "$usedBaseUrl/api/channels?limit=10000"
 
             if (isExpired) {
                 return@withContext LoginResult.Expired(
@@ -326,6 +345,7 @@ class LoginActivity : ComponentActivity() {
                     message = "Akun sudah expired",
                     playlistUrl = fullPlaylistUrl,
                     playlistId = -1L,
+                    refreshToken = refreshToken,
                 )
             }
 
@@ -338,6 +358,7 @@ class LoginActivity : ComponentActivity() {
                 expiresAtMillis = expiresAtMillis,
                 isExpired = false,
                 playlistId = -1L,
+                refreshToken = refreshToken,
             )
         }
     }

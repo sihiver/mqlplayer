@@ -8,11 +8,15 @@ import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.tv.TvHomeRecommendations
 import androidx.core.content.edit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -27,10 +31,61 @@ import java.util.Locale
 object ChannelRepository {
     
     private val channelLock = Any()
+    private val syncMutex = Mutex()
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var customChannels = mutableListOf<Channel>()
     private var sampleChannels = mutableListOf<Channel>()
     private var nextId = 100
     private var sampleChannelsCleared = false
+    @Volatile private var channelsLoadedInMemory = false
+    @Volatile private var lastPlaylistNetworkSyncElapsedMs = 0L
+
+    const val PLAYLIST_REVALIDATE_TTL_MS = 3L * 60L * 1000L // 3 minutes
+
+    fun ensureLoaded(context: Context) {
+        if (!channelsLoadedInMemory) {
+            loadChannels(context)
+        }
+    }
+
+    fun isPlaylistFresh(): Boolean {
+        if (!channelsLoadedInMemory || lastPlaylistNetworkSyncElapsedMs <= 0L) return false
+        return (android.os.SystemClock.elapsedRealtime() - lastPlaylistNetworkSyncElapsedMs) < PLAYLIST_REVALIDATE_TTL_MS
+    }
+
+    /**
+     * Stale-While-Revalidate & manual refresh entry point:
+     * Ensures disk cache is loaded into RAM immediately, then runs a coalesced network sync
+     * if [force] is true or the 3-minute TTL has expired.
+     */
+    fun warmUpOrRevalidateAsync(
+        context: Context,
+        force: Boolean = false,
+        onDone: ((success: Boolean, channelCount: Int) -> Unit)? = null,
+    ) {
+        val appCtx = context.applicationContext
+        repoScope.launch {
+            ensureLoaded(appCtx)
+            if (!force && isPlaylistFresh()) {
+                val count = getAllChannels().size
+                if (onDone != null) {
+                    withContext(Dispatchers.Main) { onDone(true, count) }
+                }
+                return@launch
+            }
+            val ok = try {
+                syncAllPlaylistsFromServer(appCtx, forceFullFetch = force)
+                true
+            } catch (e: Exception) {
+                Log.e("ChannelRepository", "warmUpOrRevalidateAsync failed", e)
+                false
+            }
+            val count = getAllChannels().size
+            if (onDone != null) {
+                withContext(Dispatchers.Main) { onDone(ok, count) }
+            }
+        }
+    }
 
     private val _channelsRevision = MutableStateFlow(0)
     val channelsRevision: StateFlow<Int> = _channelsRevision
@@ -702,7 +757,7 @@ object ChannelRepository {
      * Semua URL yang harus di-refresh (M3U akun, prefs, dan sumber JSON dari channel lama).
      */
     fun collectPlaylistRefreshUrls(context: Context): List<String> {
-        loadChannels(context)
+        ensureLoaded(context)
         val authUrl = AuthRepository.getResolvedPlaylistUrl(context).trim()
         val loggedIn = AuthRepository.isLoggedIn(context)
         val skipSampleWhileAccount = loggedIn && authUrl.isNotBlank()
@@ -802,6 +857,7 @@ object ChannelRepository {
         context: Context,
         url: String,
         forceFullFetch: Boolean = false,
+        retriedAuth: Boolean = false,
     ) {
         return withContext(Dispatchers.IO) {
             try {
@@ -812,7 +868,8 @@ object ChannelRepository {
                 )
 
                 val authUrl = AuthRepository.getResolvedPlaylistUrl(context).trim()
-                val isAccountPlaylist = authUrl.isNotBlank() && normalizedUrl == authUrl
+                val isAccountPlaylist = authUrl.isNotBlank() &&
+                    (normalizedUrl == authUrl || normalizedUrl.contains("/api/channels"))
 
                 val prefs = context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
                 val etagKey = playlistCacheKey(normalizedUrl, "etag")
@@ -827,7 +884,7 @@ object ChannelRepository {
                 val connection = URL(normalizedUrl).openConnection() as HttpURLConnection
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 10000
-                connection.readTimeout = 10000
+                connection.readTimeout = 12000
 
                 val appKey = AuthRepository.getAppKey(context).trim()
                 if (appKey.isNotEmpty()) {
@@ -856,19 +913,35 @@ object ChannelRepository {
                 }
 
                 if (status == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                    lastPlaylistNetworkSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
                     Log.d("ChannelRepository", "Playlist not modified (304): $normalizedUrl")
                     return@withContext
                 }
 
+                if (status == 401 && isAccountPlaylist && !retriedAuth) {
+                    Log.w("ChannelRepository", "Playlist refresh got HTTP 401 — attempting silent token refresh...")
+                    if (AuthRepository.tryRefreshSessionToken(context)) {
+                        refreshPlaylistFromServer(
+                            context = context,
+                            url = AuthRepository.getResolvedPlaylistUrl(context).ifBlank { normalizedUrl },
+                            forceFullFetch = forceFullFetch,
+                            retriedAuth = true,
+                        )
+                        return@withContext
+                    }
+                }
+
                 if (status == 401 || status == 403) {
+                    val errText = try {
+                        connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
                     Log.w(
                         "ChannelRepository",
-                        "Playlist refresh got HTTP $status (expired/invalid)."
+                        "Playlist refresh got HTTP $status: $errText"
                     )
-                    // Only mark the account session expired when the *account* playlist fails.
-                    // The default sample/simple playlist can be unreachable in production and must not block the account.
-                    if (isAccountPlaylist) {
-                        Log.w("ChannelRepository", "Account playlist failed (HTTP $status). Marking expired.")
+                    if (isAccountPlaylist && (status == 403 && errText.contains("subscription tidak aktif", ignoreCase = true))) {
                         AuthRepository.markExpiredServer(context)
                     }
                     return@withContext
@@ -896,16 +969,29 @@ object ChannelRepository {
 
                 val trimmedContent = content.trim()
                 if (normalizedUrl.contains("/api/channels")) {
+                    val newHash = sha256Hex(trimmedContent)
+                    if (forceFullFetch) {
+                        clearStreamInfoCache()
+                    }
+                    if (!forceFullFetch && previousHash.isNotEmpty() && newHash == previousHash &&
+                        synchronized(channelLock) { customChannels.isNotEmpty() }
+                    ) {
+                        lastPlaylistNetworkSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
+                        Log.d("ChannelRepository", "MQLTV2 REST channels unchanged (hash)")
+                        return@withContext
+                    }
                     val count = syncMqlTv2ChannelsBlocking(trimmedContent, normalizedUrl, context)
-                    saveChannels(context)
+                    lastPlaylistNetworkSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
                     prefs.edit {
-                        putString(hashKey, sha256Hex(trimmedContent))
+                        putString(hashKey, newHash)
                         if (newEtag.isNotEmpty()) putString(etagKey, newEtag)
                         if (newLastModified > 0L) putLong(lastModifiedKey, newLastModified)
                     }
-                    _channelsRevision.value++
                     if (count > 0) {
+                        saveChannels(context)
                         afterPlaylistDataChanged(context)
+                    } else if (forceFullFetch) {
+                        _channelsRevision.value++
                     }
                     Log.d(
                         "ChannelRepository",
@@ -1147,46 +1233,49 @@ object ChannelRepository {
     }
 
     suspend fun syncAllPlaylistsFromServer(context: Context, forceFullFetch: Boolean = true) {
-        if (AuthRepository.isLoggedIn(context)) {
-            try {
-                AuthRepository.syncPlaylistUrlFromLoginApi(context)
-            } catch (e: Exception) {
-                Log.e(
-                    "ChannelRepository",
-                    "syncPlaylistUrlFromLoginApi gagal — lanjut unduh dari URL yang ada",
-                    e,
-                )
+        syncMutex.withLock {
+            ensureLoaded(context)
+            if (forceFullFetch) {
+                clearStreamInfoCache()
             }
-        }
 
-        val ordered = collectPlaylistRefreshUrls(context).toMutableList()
-
-        // Playlist akun (M3U) tidak membawa info DRM. Derive URL v216.json dari server base URL
-        // dan tambahkan ke daftar refresh agar DRM channel DASH (RCTI, GTV, dll.) terisi otomatis.
-        deriveV216JsonUrl(context)?.let { v216Url ->
-            if (!ordered.contains(v216Url)) {
-                ordered.add(v216Url)
-                addPlaylistUrl(context, v216Url)
-                Log.d("ChannelRepository", "Auto-adding v216 JSON: $v216Url")
+            // Upgrade any legacy limit=1000 URL stored in prefs to limit=10000
+            if (AuthRepository.isLoggedIn(context)) {
+                val resolvedUrl = AuthRepository.getResolvedPlaylistUrl(context).trim()
+                getPlaylistUrls(context).forEach { existing ->
+                    if (existing.contains("/api/channels?limit=1000") && !existing.contains("limit=10000")) {
+                        removePlaylistUrl(context, existing)
+                    }
+                }
+                if (resolvedUrl.isNotBlank()) {
+                    addPlaylistUrl(context, resolvedUrl)
+                }
             }
-        }
 
-        if (ordered.isEmpty()) {
-            loadChannels(context)
-            return
-        }
-        Log.d(
-            "ChannelRepository",
-            "syncAllPlaylists: refreshing ${ordered.size} URL(s) (json=${ordered.count { isV216JsonSource(it) }})",
-        )
-        withContext(Dispatchers.IO) {
-            ordered.forEach { url ->
-                refreshPlaylistFromServer(context, url, forceFullFetch)
+            val ordered = collectPlaylistRefreshUrls(context).toMutableList()
+            deriveV216JsonUrl(context)?.let { v216Url ->
+                if (!ordered.contains(v216Url)) {
+                    ordered.add(v216Url)
+                    addPlaylistUrl(context, v216Url)
+                }
             }
+
+            if (ordered.isEmpty()) {
+                ensureLoaded(context)
+                return
+            }
+            Log.d(
+                "ChannelRepository",
+                "syncAllPlaylists: refreshing ${ordered.size} URL(s) (forceFullFetch=$forceFullFetch)",
+            )
+            withContext(Dispatchers.IO) {
+                ordered.forEach { url ->
+                    refreshPlaylistFromServer(context, url, forceFullFetch)
+                }
+            }
+            lastPlaylistNetworkSyncElapsedMs = android.os.SystemClock.elapsedRealtime()
+            _channelsRevision.value++
         }
-        loadChannels(context)
-        _channelsRevision.value++
-        afterPlaylistDataChanged(context)
     }
 
     /**
@@ -1367,6 +1456,7 @@ object ChannelRepository {
 
         synchronized(channelLock) {
             customChannels.clear()
+            channelsLoadedInMemory = true
 
             // Format baru: JSON array (aman terhadap koma dalam drmLicenseUrl)
             val jsonStr = prefs.getString("custom_channels_json", "").orEmpty().trim()
@@ -1458,13 +1548,37 @@ object ChannelRepository {
      */
     fun clearAllChannels(context: Context) {
         clearStreamInfoCache()
-        customChannels.clear()
-        sampleChannels.clear()
-        sampleChannelsCleared = true
-        nextId = 100
+        lastPlaylistNetworkSyncElapsedMs = 0L
+        synchronized(channelLock) {
+            customChannels.clear()
+            sampleChannels.clear()
+            sampleChannelsCleared = true
+            nextId = 100
+            channelsLoadedInMemory = true
+        }
+        context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE).edit {
+            // Clear cached ETag / SHA-256 fingerprints so next sync fetches fresh data
+            val keysToRemove = context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE)
+                .all.keys.filter { it.startsWith("playlist_sha_") || it.startsWith("playlist_etag_") || it.startsWith("playlist_lastmod_") }
+            for (k in keysToRemove) remove(k)
+        }
         saveChannels(context)
         ensureAccountPlaylistUrlStored(context)
         Log.d("ChannelRepository", "All channels cleared (playlist URLs prefs kept)")
+    }
+
+    fun clearRecentlyWatchedAndFavorites(context: Context) {
+        recentlyWatchedIds.clear()
+        favoriteIds.clear()
+        context.getSharedPreferences("channels", Context.MODE_PRIVATE).edit {
+            remove("recently_watched")
+            remove("favorites")
+        }
+        clearPendingLiveGridCategoryTab(context)
+        context.getSharedPreferences(PREFS_APP, Context.MODE_PRIVATE).edit {
+            remove(KEY_LAST_LIVE_GRID_TAB_FOR_PLAYER)
+        }
+        _recentlyWatchedRevision.value++
     }
     
     // Recently Watched functionality
@@ -1573,10 +1687,11 @@ object ChannelRepository {
             val incoming = mutableListOf<Channel>()
             try {
                 val json = JSONObject(jsonContent)
-                val data = json.optJSONArray("data") ?: JSONArray()
+                val data = json.optJSONArray("data") ?: return 0
                 for (i in 0 until data.length()) {
                     val item = data.optJSONObject(i) ?: continue
                     val backendId = item.optInt("id")
+                    if (backendId <= 0) continue
                     val localId = backendId + 1000000
                     val name = item.optString("name")
                     val logo = item.optString("logo_url")
@@ -1597,28 +1712,26 @@ object ChannelRepository {
                 return 0
             }
 
-            if (incoming.isEmpty()) return 0
-
-            var changed = 0
-            val beforeSize = customChannels.size
-            customChannels.removeAll { ch ->
-                // Remove channels that belong to this sync source using both possible source tags
+            val accountMatcher: (Channel) -> Boolean = { ch ->
                 ch.source == SOURCE_ACCOUNT_PLAYLIST ||
-                ch.source == channelSourceTag ||
-                belongsToAccountPlaylistImport(context, ch.source, accountPlaylistUrl)
+                    ch.source == channelSourceTag ||
+                    belongsToAccountPlaylistImport(context, ch.source, accountPlaylistUrl)
             }
-            val removedCount = beforeSize - customChannels.size
-            if (removedCount > 0) changed += removedCount
+            val existingAccountChannels = customChannels.filter(accountMatcher)
+            if (existingAccountChannels == incoming) {
+                return 0
+            }
 
+            customChannels.removeAll(accountMatcher)
             customChannels.addAll(incoming)
-            changed += incoming.size
             clearStreamInfoCache()
 
+            val diffCount = kotlin.math.max(1, kotlin.math.abs(incoming.size - existingAccountChannels.size))
             Log.d(
                 "ChannelRepository",
-                "MQLTV2 REST sync complete: total=${incoming.size} channels loaded.",
+                "MQLTV2 REST sync complete: total=${incoming.size} channels (was ${existingAccountChannels.size}).",
             )
-            return changed
+            return diffCount
         }
     }
 
@@ -1668,7 +1781,8 @@ object ChannelRepository {
     suspend fun fetchChannelStreamInfo(
         context: Context,
         channelId: Int,
-        bypassCache: Boolean = false
+        bypassCache: Boolean = false,
+        retriedAuth: Boolean = false,
     ): Channel? {
         val channel = getChannelById(channelId) ?: return null
         if (channelId < 1000000 || channel.source != SOURCE_ACCOUNT_PLAYLIST) {
@@ -1700,8 +1814,15 @@ object ChannelRepository {
 
                 val status = connection.responseCode
                 if (status == 401) {
-                    Log.w("ChannelRepository", "fetchChannelStreamInfo got HTTP 401. Marking session expired.")
-                    AuthRepository.markExpiredServer(context)
+                    if (!retriedAuth && AuthRepository.tryRefreshSessionToken(context)) {
+                        return@withContext fetchChannelStreamInfo(
+                            context = context,
+                            channelId = channelId,
+                            bypassCache = true,
+                            retriedAuth = true,
+                        )
+                    }
+                    Log.w("ChannelRepository", "fetchChannelStreamInfo got HTTP 401 after token refresh.")
                     return@withContext null
                 }
 

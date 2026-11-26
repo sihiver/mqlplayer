@@ -52,6 +52,11 @@ class MainActivity : FragmentActivity() {
             startActivity(Intent(this, SettingsActivity::class.java))
             return true
         }
+        if (keyCode == KeyEvent.KEYCODE_PROG_GREEN) {
+            val frag = supportFragmentManager.findFragmentById(R.id.content_container) as? LiveTvFragment
+            frag?.triggerManualRefresh()
+            return true
+        }
         return super.onKeyDown(keyCode, event)
     }
 

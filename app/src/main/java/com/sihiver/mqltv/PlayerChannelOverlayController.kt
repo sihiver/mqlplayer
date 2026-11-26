@@ -15,11 +15,20 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.ChannelRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -40,6 +49,8 @@ class PlayerChannelOverlayController(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
+    private val revisionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var manualRefreshInFlight = false
 
     private var root: FrameLayout? = null
     private var scrim: View? = null
@@ -152,6 +163,32 @@ class PlayerChannelOverlayController(
         }
 
         loadChannelsAsync()
+
+        // Auto-reload overlay list whenever playlist data changes.
+        revisionScope.launch {
+            ChannelRepository.channelsRevision.drop(1).collectLatest {
+                delay(200)
+                loadChannelsAsync()
+            }
+        }
+        overlayView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) {
+                revisionScope.cancel()
+            }
+        })
+    }
+
+    private fun triggerManualRefresh() {
+        if (manualRefreshInFlight) return
+        manualRefreshInFlight = true
+        Toast.makeText(activity, "Memperbarui daftar saluran...", Toast.LENGTH_SHORT).show()
+        ChannelRepository.warmUpOrRevalidateAsync(activity.applicationContext, force = true) { ok, count ->
+            manualRefreshInFlight = false
+            if (activity.isFinishing) return@warmUpOrRevalidateAsync
+            val msg = if (ok) "Daftar saluran diperbarui ($count saluran)" else "Gagal memperbarui saluran. Periksa koneksi."
+            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun setCurrentChannelId(id: Int) {
@@ -252,11 +289,8 @@ class PlayerChannelOverlayController(
 
     private fun loadChannelsAsync() {
         worker.execute {
-            var channels = ChannelRepository.getAllChannels()
-            if (channels.isEmpty()) {
-                ChannelRepository.loadChannels(activity)
-                channels = ChannelRepository.getAllChannels()
-            }
+            ChannelRepository.ensureLoaded(activity.applicationContext)
+            val channels = ChannelRepository.getAllChannels()
 
             // 1. Sort "Semua Saluran" list to match front page: Local -> Sports -> Rest
             val allSorted = ArrayList<Channel>(channels.size)
@@ -306,11 +340,12 @@ class PlayerChannelOverlayController(
             }
 
             mainHandler.post {
+                val prevCategory = categories.getOrNull(categoryIndex)
                 categories.clear()
                 categories.addAll(catMap.keys)
                 byCategory.clear()
                 byCategory.putAll(catMap)
-                if (categoryIndex >= categories.size) categoryIndex = 0
+                categoryIndex = prevCategory?.let { categories.indexOf(it) }?.takeIf { it >= 0 } ?: 0
                 updateCategoryDisplay()
             }
         }
@@ -611,6 +646,10 @@ class PlayerChannelOverlayController(
         if (isVisible()) {
             val repeat = event.repeatCount
             when (keyCode) {
+                KeyEvent.KEYCODE_PROG_GREEN, KeyEvent.KEYCODE_PROG_YELLOW -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && repeat == 0) triggerManualRefresh()
+                    return true
+                }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     if (shouldThrottleDirectionalNav(keyCode, repeat, event.eventTime)) return true
                     prevCategory()

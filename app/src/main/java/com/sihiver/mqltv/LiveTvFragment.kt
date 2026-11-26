@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -21,6 +22,9 @@ import androidx.recyclerview.widget.RecyclerView
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.ChannelRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -57,6 +61,8 @@ class LiveTvFragment : Fragment() {
     private var gridAdapter: LiveTvChannelGridAdapter? = null
     private var categoryList: RecyclerView? = null
     private var grid: RecyclerView? = null
+    private var refreshBtn: View? = null
+    private var manualRefreshInFlight = false
 
     private var selectedCategoryPosition = 0
     private var lastFocusedGridPosition = 0
@@ -99,11 +105,33 @@ class LiveTvFragment : Fragment() {
         wallpaperBg = v.findViewById(R.id.live_tv_wallpaper)
 
         val settingsBtn = v.findViewById<View?>(R.id.live_tv_settings_btn)
+        val refresh = v.findViewById<View?>(R.id.live_tv_refresh_btn)
+        refreshBtn = refresh
         settingsBtn?.setOnClickListener {
             startActivity(Intent(requireContext(), SettingsActivity::class.java))
         }
+        refresh?.setOnClickListener { triggerManualRefresh() }
+        refresh?.setOnKeyListener { _, keyCode, event ->
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    settingsBtn?.requestFocus()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    unlockAndFocusCategory()
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT -> true
+                else -> false
+            }
+        }
         settingsBtn?.setOnKeyListener { _, keyCode, event ->
             if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && refresh != null) {
+                refresh.requestFocus()
+                return@setOnKeyListener true
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP ||
                 keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
                 keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
@@ -153,7 +181,7 @@ class LiveTvFragment : Fragment() {
                         if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
                         val repeat = event.repeatCount
                         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                            settingsBtn?.requestFocus()
+                            (refresh ?: settingsBtn)?.requestFocus()
                             return@setOnKeyListener true
                         }
                         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
@@ -225,24 +253,41 @@ class LiveTvFragment : Fragment() {
 
         load(appContext)
 
+        // Re-render whenever the repository publishes new playlist data
+        // (background revalidation, manual refresh, login, etc.).
+        viewLifecycleOwner.lifecycleScope.launch {
+            ChannelRepository.channelsRevision.drop(1).collectLatest {
+                delay(150)
+                render(appContext, preserveState = true)
+            }
+        }
+
         return v
     }
 
     private fun load(context: Context) {
         lifecycleScope.launch(Dispatchers.IO) {
-            val isRadioMode = arguments?.getBoolean(ARG_IS_RADIO_MODE, false) ?: false
-            var all = ChannelRepository.getAllChannels()
-            if (all.isEmpty()) {
-                ChannelRepository.loadChannels(context)
-                all = ChannelRepository.getAllChannels()
+            // 1. Render disk cache immediately.
+            ChannelRepository.ensureLoaded(context)
+            val cachedEmpty = ChannelRepository.getAllChannels().isEmpty()
+            if (!cachedEmpty) {
+                render(context, preserveState = false)
+                // 2. Stale-while-revalidate (no-op while the 3-minute TTL is fresh).
+                ChannelRepository.warmUpOrRevalidateAsync(context, force = false)
+                return@launch
             }
-            if (all.isEmpty()) {
-                try {
-                    ChannelRepository.syncAllPlaylistsFromServer(context, forceFullFetch = true)
-                    all = ChannelRepository.getAllChannels()
-                } catch (_: Exception) {}
-            }
+            // 3. Cold start without cache: fetch blocking, then render.
+            try {
+                ChannelRepository.syncAllPlaylistsFromServer(context, forceFullFetch = true)
+            } catch (_: Exception) {}
+            render(context, preserveState = false)
+        }
+    }
 
+    private suspend fun render(context: Context, preserveState: Boolean) {
+        val all = withContext(Dispatchers.IO) { ChannelRepository.getAllChannels() }
+        withContext(Dispatchers.Default) {
+            val isRadioMode = arguments?.getBoolean(ARG_IS_RADIO_MODE, false) ?: false
             val filtered = ArrayList<Channel>()
             for (c in all) {
                 val isRadio = c.category.contains("radio", ignoreCase = true)
@@ -250,19 +295,56 @@ class LiveTvFragment : Fragment() {
                     filtered.add(c)
                 }
             }
-            allChannels = filtered
-
             val cats = buildCategories(filtered)
             withContext(Dispatchers.Main) {
+                if (view == null) return@withContext
+                val prevKey = categoryKeys.getOrNull(selectedCategoryPosition)
+                val gridHadFocus = grid?.hasFocus() == true
+                val prevFocusPos = lastFocusedGridPosition
+
+                allChannels = filtered
                 categoryKeys.clear()
                 categoryKeys.addAll(cats.keys)
                 categoryLabels.clear()
                 categoryLabels.addAll(cats.labels)
                 categoryAdapter?.submit(categoryLabels)
-                categoryAdapter?.setSelected(0)
-                applyCategory(context, 0)
-                focusGridPosition(0)
+
+                if (preserveState && prevKey != null) {
+                    val found = categoryKeys.indexOf(prevKey)
+                    val idx = if (found >= 0) found else 0
+                    // Same category still exists => mark as current so applyCategory
+                    // does not reset focus/scroll position.
+                    if (found >= 0) selectedCategoryPosition = idx
+                    applyCategory(context, idx)
+                    val count = gridAdapter?.itemCount ?: 0
+                    lastFocusedGridPosition =
+                        if (found >= 0 && count > 0) prevFocusPos.coerceIn(0, count - 1) else 0
+                    if (gridHadFocus) focusGridPosition(lastFocusedGridPosition)
+                } else {
+                    categoryAdapter?.setSelected(0)
+                    applyCategory(context, 0)
+                    focusGridPosition(0)
+                }
             }
+        }
+    }
+
+    /** Manual playlist refresh (refresh button / GREEN key). */
+    fun triggerManualRefresh() {
+        if (manualRefreshInFlight) return
+        val ctx = context ?: return
+        manualRefreshInFlight = true
+        refreshBtn?.animate()?.rotationBy(360f)?.setDuration(700)?.start()
+        Toast.makeText(ctx, "Memperbarui daftar saluran...", Toast.LENGTH_SHORT).show()
+        ChannelRepository.warmUpOrRevalidateAsync(ctx.applicationContext, force = true) { ok, _ ->
+            manualRefreshInFlight = false
+            val c = context ?: return@warmUpOrRevalidateAsync
+            val msg = if (ok) {
+                "Daftar saluran diperbarui (${allChannels.size} saluran)"
+            } else {
+                "Gagal memperbarui saluran. Periksa koneksi."
+            }
+            Toast.makeText(c, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -324,6 +406,9 @@ class LiveTvFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         restoreFocus()
+        context?.applicationContext?.let {
+            ChannelRepository.warmUpOrRevalidateAsync(it, force = false)
+        }
     }
 
     fun restoreFocus() {
@@ -736,5 +821,6 @@ class LiveTvFragment : Fragment() {
         gridAdapter = null
         categoryList = null
         grid = null
+        refreshBtn = null
     }
 }

@@ -70,6 +70,12 @@ class SplashActivity : FragmentActivity() {
             try {
                 TimeSync.syncAsync(applicationContext)
             } catch (_: Exception) {}
+            try {
+                if (com.sihiver.mqltv.repository.AuthRepository.isLoggedIn(applicationContext)) {
+                    com.sihiver.mqltv.repository.ChannelRepository
+                        .warmUpOrRevalidateAsync(applicationContext, force = false)
+                }
+            } catch (_: Exception) {}
         }
 
         // Start entrance animations

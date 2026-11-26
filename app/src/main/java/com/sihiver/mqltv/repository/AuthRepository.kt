@@ -7,6 +7,8 @@ import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -38,8 +40,10 @@ object AuthRepository {
     private const val KEY_LAST_STATUS_CHECKED_AT = "last_status_checked_at"
 
     private const val KEY_PASSWORD = "password"
+    private const val KEY_REFRESH_TOKEN = "refresh_token"
     private const val KEY_LAST_LOGIN_PROBE_AT = "last_login_probe_at"
     private const val KEY_LAST_PLAYLIST_SYNCED_AT = "last_playlist_synced_at"
+    private val tokenRefreshMutex = Mutex()
 
     private fun securePrefs(context: Context) = EncryptedSharedPreferences.create(
         context,
@@ -73,8 +77,7 @@ object AuthRepository {
     fun getServerBaseUrl(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_SERVER_BASE_URL, "")?.trim().orEmpty()
-        val preferred = if (isLikelyLocalDevUrl(raw)) "" else raw
-        return normalizeServerBaseUrl(preferred)
+        return normalizeServerBaseUrl(raw)
     }
 
     fun isLikelyLocalDevUrl(rawInput: String): Boolean {
@@ -134,7 +137,7 @@ object AuthRepository {
     fun getResolvedPlaylistUrl(context: Context): String {
         val base = getServerBaseUrl(context).trim()
         return if (base.isNotBlank()) {
-            "$base/api/channels?limit=1000"
+            "$base/api/channels?limit=10000"
         } else {
             getPlaylistUrl(context)
         }
@@ -143,6 +146,115 @@ object AuthRepository {
     fun getAppKey(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
         return prefs.getString(KEY_APP_KEY, "")?.trim().orEmpty()
+    }
+
+    fun getRefreshToken(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_REFRESH_TOKEN, "")?.trim().orEmpty()
+    }
+
+    /**
+     * Attempts to silently refresh an expired JWT access token on HTTP 401 via:
+     * 1) `POST /api/auth/refresh` using stored `refreshToken`
+     * 2) Fallback `POST /api/auth/login` using stored credentials
+     * Returns true if a fresh valid access token was obtained (so the caller can retry its HTTP request
+     * instead of falsely kicking an active subscriber to ExpiredActivity).
+     */
+    suspend fun tryRefreshSessionToken(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!isLoggedIn(context)) return@withContext false
+        val tokenBefore = getAppKey(context)
+        tokenRefreshMutex.withLock {
+            val currentToken = getAppKey(context)
+            if (currentToken.isNotBlank() && currentToken != tokenBefore) {
+                // Another coroutine already refreshed the token while we were waiting on the mutex
+                return@withLock true
+            }
+
+            val base = getServerBaseUrl(context).trim().removeSuffix("/")
+            if (base.isBlank()) return@withLock false
+
+            // 1. Try /api/auth/refresh first
+            val refreshTok = getRefreshToken(context)
+            if (refreshTok.isNotBlank()) {
+                try {
+                    val conn = (URL("$base/api/auth/refresh").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    val payload = JSONObject().put("refreshToken", refreshTok).toString()
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val json = JSONObject(body)
+                        val newToken = json.optString("token", "").trim()
+                        val newRefresh = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
+                        if (newToken.isNotBlank()) {
+                            context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE).edit {
+                                putString(KEY_APP_KEY, newToken)
+                                if (newRefresh.isNotBlank()) {
+                                    putString(KEY_REFRESH_TOKEN, newRefresh)
+                                }
+                            }
+                            markNotExpiredServer(context)
+                            return@withLock true
+                        }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("AuthRepository", "Silent /api/auth/refresh failed: ${e.message}")
+                }
+            }
+
+            // 2. Fallback: silent re-login using stored username + password
+            val username = getUsername(context).trim()
+            val password = getPassword(context).trim()
+            if (username.isBlank() || password.isBlank()) return@withLock false
+
+            try {
+                val conn = (URL("$base/api/auth/login").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val payload = JSONObject()
+                    .put("email", username)
+                    .put("password", password)
+                    .toString()
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(body)
+                    val newToken = json.optString("token", "").trim()
+                    val newRefresh = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
+                    val user = json.optJSONObject("user")
+                    val expiresAtRaw = user?.optString("expiresAt", "")?.trim().orEmpty()
+                    val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
+                    val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+                    if (newToken.isNotBlank()) {
+                        context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE).edit {
+                            putString(KEY_APP_KEY, newToken)
+                            if (newRefresh.isNotBlank()) putString(KEY_REFRESH_TOKEN, newRefresh)
+                            if (expiresAtRaw.isNotBlank()) putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
+                            if (expiresAtMillis > 0L) putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
+                            putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
+                            putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+                        }
+                        return@withLock !isExpired
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AuthRepository", "Silent re-login fallback failed: ${e.message}")
+            }
+            false
+        }
     }
 
     /** `GET /public/users/{appKey}/playlist.m3u` — mql_manager public API. */
@@ -255,10 +367,15 @@ object AuthRepository {
                     return@withContext false
                 }
 
-                if (status == 401 || status == 403) {
+                if (status == 401) {
+                    if (tryRefreshSessionToken(context)) {
+                        return@withContext false
+                    }
+                }
+                if (status == 403) {
                     android.util.Log.w(
                         "AuthRepository",
-                        "Probe playlist got HTTP $status. Marking session expired. url='$playlistUrl'"
+                        "Probe playlist got HTTP 403. Marking session expired. url='$playlistUrl'"
                     )
                     markExpiredServer(context)
                     return@withContext true
@@ -352,8 +469,12 @@ object AuthRepository {
                 }
 
                 if (status !in 200..299) {
-                    if (status == 401 || status == 403) {
-                        android.util.Log.w("AuthRepository", "Status probe HTTP $status — sesi ditandai expired.")
+                    if (status == 401) {
+                        // JWT expired: let caller fall back to silent refresh/login instead of marking subscription expired
+                        return null
+                    }
+                    if (status == 403) {
+                        android.util.Log.w("AuthRepository", "Status probe HTTP 403 — sesi ditandai expired.")
                         markExpiredServer(context)
                         return true
                     }
@@ -728,6 +849,7 @@ object AuthRepository {
             }
 
         val appKey = json.optString("token", "").trim()
+        val refreshToken = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
         if (appKey.isBlank()) {
             android.util.Log.w("AuthRepository", "syncPlaylistUrlFromLoginApi: token kosong")
             return@withContext false
@@ -737,7 +859,7 @@ object AuthRepository {
         val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
         val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
 
-        val fullPlaylistUrl = "$usedBase/api/channels?limit=1000"
+        val fullPlaylistUrl = "$usedBase/api/channels?limit=10000"
 
         saveSession(
             context = context,
@@ -749,6 +871,7 @@ object AuthRepository {
             expiresAtMillis = expiresAtMillis,
             isExpiredServer = isExpired,
             playlistId = -1L,
+            refreshToken = refreshToken,
         )
 
         ChannelRepository.addPlaylistUrl(context, fullPlaylistUrl)
@@ -769,8 +892,9 @@ object AuthRepository {
         expiresAtRaw: String = "",
         expiresAtMillis: Long = 0L,
         isExpiredServer: Boolean = false,
-        /** >0: unduh dari `GET /public/m3u/{id}.m3u` (mql_manager). ≤0: pakai appKey playlist. */
+        /** >0: unduh dari `GET /public/m3u/{id}.m3u` (mql_manager). ≤0: pakai REST /api/channels. */
         playlistId: Long = -1L,
+        refreshToken: String = "",
     ) = withContext(Dispatchers.IO) {
         val normalizedServerBaseUrl = normalizeServerBaseUrl(serverBaseUrl)
         val normalizedRaw = expiresAtRaw.trim()
@@ -783,11 +907,14 @@ object AuthRepository {
         }
 
         val keyTrim = appKey.trim()
+        val refreshTrim = refreshToken.trim()
         val pid = playlistId.coerceAtLeast(-1L)
         val playlistToStore = when {
+            playlistUrl.trim().contains("/api/channels") -> playlistUrl.trim()
             pid > 0L -> buildPublicM3uByPlaylistId(normalizedServerBaseUrl, pid)
-            keyTrim.isNotBlank() -> buildPublicPlaylistM3uUrl(normalizedServerBaseUrl, keyTrim)
-            else -> playlistUrl.trim()
+            playlistUrl.trim().isNotBlank() -> playlistUrl.trim()
+            keyTrim.isNotBlank() -> "$normalizedServerBaseUrl/api/channels?limit=10000"
+            else -> ""
         }
 
         val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
@@ -797,6 +924,9 @@ object AuthRepository {
             putString(KEY_USERNAME, username.trim())
             putString(KEY_PLAYLIST_URL, playlistToStore)
             putString(KEY_APP_KEY, keyTrim)
+            if (refreshTrim.isNotBlank()) {
+                putString(KEY_REFRESH_TOKEN, refreshTrim)
+            }
             putLong(KEY_PLAYLIST_ID, if (pid > 0L) pid else -1L)
             putString(KEY_EXPIRES_AT_RAW, normalizedRaw)
             putLong(KEY_EXPIRES_AT_MILLIS, normalizedMillis)
@@ -817,6 +947,7 @@ object AuthRepository {
             remove(KEY_PLAYLIST_URL)
             remove(KEY_PLAYLIST_ID)
             remove(KEY_APP_KEY)
+            remove(KEY_REFRESH_TOKEN)
             remove(KEY_EXPIRES_AT_RAW)
             remove(KEY_EXPIRES_AT_MILLIS)
             remove(KEY_IS_EXPIRED_SERVER)

@@ -111,6 +111,21 @@
                 android:fontFamily="sans-serif-medium" />
 
             <ImageView
+                android:id="@+id/live_tv_refresh_btn"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/bg_live_tv_settings_btn"
+                android:src="@drawable/ic_refresh"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:nextFocusDown="@+id/live_tv_categories"
+                android:nextFocusRight="@+id/live_tv_settings_btn"
+                android:contentDescription="Muat Ulang Saluran" />
+
+            <ImageView
                 android:id="@+id/live_tv_settings_btn"
                 android:layout_width="32dp"
                 android:layout_height="32dp"
