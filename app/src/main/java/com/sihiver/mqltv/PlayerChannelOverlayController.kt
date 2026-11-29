@@ -179,6 +179,16 @@ class PlayerChannelOverlayController(
         })
     }
 
+    fun destroy() {
+        revisionScope.cancel()
+        mainHandler.removeCallbacks(hideInfoRunnable)
+        mainHandler.removeCallbacks(commitNumberRunnable)
+        mainHandler.removeCallbacks(hideNumberRunnable)
+        pendingFocusRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFocusRunnable = null
+        worker.shutdownNow()
+    }
+
     private fun triggerManualRefresh() {
         if (manualRefreshInFlight) return
         manualRefreshInFlight = true
@@ -775,9 +785,11 @@ class PlayerChannelOverlayController(
         if (num <= 0) return
 
         val targetIdx = num - 1
-        android.util.Log.d("PlayerOverlay", "commitPendingChannelNumber: targetIdx=$targetIdx, allChannels.size=${allChannels.size}")
-        if (targetIdx in allChannels.indices) {
-            val ch = allChannels[targetIdx]
+        val targetList = ChannelRepository.getChannelsOrderedForActiveLiveTab(activity, currentId)
+            .ifEmpty { allChannels }
+        android.util.Log.d("PlayerOverlay", "commitPendingChannelNumber: targetIdx=$targetIdx, targetList.size=${targetList.size}")
+        if (targetIdx in targetList.indices) {
+            val ch = targetList[targetIdx]
             android.util.Log.d("PlayerOverlay", "commitPendingChannelNumber: playing ch #${targetIdx+1} ${ch.name}")
             playChannelIfChanged(ch)
             if (isVisible()) {
@@ -792,7 +804,8 @@ class PlayerChannelOverlayController(
                 }
             }
         } else {
-            android.util.Log.w("PlayerOverlay", "commitPendingChannelNumber: targetIdx $targetIdx OUT OF RANGE (0..${allChannels.size - 1})")
+            Toast.makeText(activity, "Channel $num tidak ada", Toast.LENGTH_SHORT).show()
+            android.util.Log.w("PlayerOverlay", "commitPendingChannelNumber: targetIdx $targetIdx OUT OF RANGE (0..${targetList.size - 1})")
         }
     }
 

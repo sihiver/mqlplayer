@@ -613,15 +613,14 @@ class SettingsActivity : FragmentActivity() {
         hwGroup?.check(hwCheckId)
 
         hwGroup?.setOnCheckedChangeListener { _, checkedId ->
-            val (modeInt, accelStr, label) = when (checkedId) {
-                R.id.vlc_hw_on -> Triple(1, "HW (Hardware)", "HW ON")
-                R.id.vlc_hw_plus -> Triple(3, "HW+ (Hardware+)", "HW+")
-                R.id.vlc_hw_off -> Triple(2, "SW (Software)", "HW OFF")
-                else -> Triple(0, "HW (Hardware)", "Auto")
+            val (modeInt, label) = when (checkedId) {
+                R.id.vlc_hw_on -> Pair(1, "HW ON")
+                R.id.vlc_hw_plus -> Pair(3, "HW+")
+                R.id.vlc_hw_off -> Pair(2, "HW OFF")
+                else -> Pair(0, "Auto")
             }
             prefs.edit()
                 .putInt("pref_vlc_hw_decoder", modeInt)
-                .putString("acceleration", accelStr)
                 .apply()
             Toast.makeText(this, "VLC HW: $label", Toast.LENGTH_SHORT).show()
         }
@@ -715,8 +714,7 @@ class SettingsActivity : FragmentActivity() {
         // 6. Reset VLC Button
         findViewById<View?>(R.id.vlc_reset_button)?.setOnClickListener {
             prefs.edit()
-                .putInt("pref_vlc_hw_decoder", 0)
-                .putString("acceleration", "HW (Hardware)")
+                .putInt("pref_vlc_hw_decoder", 1)
                 .putInt("pref_vlc_hw_impl", 0)
                 .putBoolean("pref_vlc_hw_force_only", false)
                 .putBoolean("pref_vlc_use_texture", false)
@@ -725,7 +723,7 @@ class SettingsActivity : FragmentActivity() {
                 .putInt("pref_vlc_network_caching", 1500)
                 .apply()
 
-            hwGroup?.check(R.id.vlc_hw_auto)
+            hwGroup?.check(R.id.vlc_hw_on)
             hwImplGroup?.check(R.id.vlc_hw_impl_auto)
             forceHwSwitch?.isChecked = false
             textureSwitch?.isChecked = false

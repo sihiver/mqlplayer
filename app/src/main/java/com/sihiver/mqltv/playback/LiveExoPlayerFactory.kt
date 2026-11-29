@@ -5,13 +5,12 @@ import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.sihiver.mqltv.model.Channel
 import com.sihiver.mqltv.repository.ChannelRepository
@@ -31,9 +30,13 @@ object LiveExoPlayerFactory {
         ChannelRepository.loadChannels(context)
 
         val playbackChannel = DrmPlaybackHelper.resolveChannelForPlayback(channel)
-        val effectiveDrm = DrmPlaybackHelper.sanitizeForPlayback(playbackChannel.drmLicenseUrl)
-        val httpFactory = DrmPlaybackHelper.createHttpDataSourceFactory(effectiveDrm)
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val channelMixer = ChannelMixerAudioProcessor().apply {
+            setMode(PlaybackSettings.getAudioChannelMode(context))
+            setListener { suggestedMode ->
+                setMode(suggestedMode)
+            }
+        }
+
         val renderersFactory = object : NextRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -41,6 +44,7 @@ object LiveExoPlayerFactory {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 val defaultSink = DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(channelMixer))
                     .setEnableFloatOutput(enableFloatOutput)
                     .apply {
                         @Suppress("DEPRECATION")
@@ -54,46 +58,29 @@ object LiveExoPlayerFactory {
             setAllowedVideoJoiningTimeMs(5000L)
             val extensionMode = when (accelerationSetting) {
                 "SW (Software)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                "HW (Hardware)", "HW+ (Hardware+)" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             }
             setExtensionRendererMode(extensionMode)
         }
 
-        val drmSessionManager = DrmPlaybackHelper.createDrmSessionManager(effectiveDrm)
-
-        val mediaSourceFactory = DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(dataSourceFactory)
-            .apply {
-                if (drmSessionManager != null) {
-                    setDrmSessionManagerProvider { drmSessionManager }
-                }
-            }
-
-        // Buffer yang dioptimasi untuk live IPTV.
-        // Default ExoPlayer (minBuffer=50s, maxBuffer=50s) terlalu besar untuk live stream.
-        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+        // Balanced with LiveConfiguration targetOffsetMs (5s) so live streams do not over-poll manifests.
+        val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs            */ 15_000,
-                /* maxBufferMs            */ 30_000,
-                /* bufferForPlaybackMs    */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs */ 2_500
+                /* minBufferMs                       */ 6_000,
+                /* maxBufferMs                       */ 25_000,
+                /* bufferForPlaybackMs               */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs  */ 2_500
             )
+            .setBackBuffer(0, false)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val isTunnelingEnabled = accelerationSetting == "HW+ (Tunneling)"
-        val trackSelector = DefaultTrackSelector(context).apply {
-            setParameters(
-                buildUponParameters()
-                    .setTunnelingEnabled(isTunnelingEnabled)
-                    .build()
-            )
-        }
+        val trackSelector = DefaultTrackSelector(context)
+        PlaybackSettings.applyTrackQuality(trackSelector, context, isTunnelingEnabled, clearTrackOverrides = true)
 
         val exo = ExoPlayer.Builder(context)
             .setRenderersFactory(renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .build()

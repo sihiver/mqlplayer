@@ -1,10 +1,12 @@
 package com.sihiver.mqltv
 
 import android.content.Intent
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -22,21 +24,26 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.sihiver.mqltv.model.Channel
+import com.sihiver.mqltv.playback.ChannelMixerAudioProcessor
 import com.sihiver.mqltv.playback.DrmPlaybackHelper
+import com.sihiver.mqltv.playback.PlaybackSettings
+import com.sihiver.mqltv.playback.VideoDisplayHelper
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
+import com.sihiver.mqltv.tv.TvHomeRecommendations
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(UnstableApi::class)
 class PlayerActivityNative : ComponentActivity() {
 
-    private companion object {
-        private const val NUMERIC_INPUT_COMMIT_MS = 1_200L
-    }
-
     private var videoView: ResizableVideoView? = null
+    private var activeMediaPlayer: MediaPlayer? = null
+    private var selectedAudioTrackOrder: Int = 0
     private var fallbackStarted = false
     private lateinit var presenceManager: PresenceManager
     private var overlayController: PlayerChannelOverlayController? = null
@@ -45,11 +52,10 @@ class PlayerActivityNative : ComponentActivity() {
     private var currentChannelIndex: Int = 0
     private val uiHandler = Handler(Looper.getMainLooper())
 
-    private val numericChannelInput = StringBuilder()
-    private var numericCommitRunnable: Runnable? = null
-
     private lateinit var channelListLauncher: ActivityResultLauncher<Intent>
 
+    private var channelLoadJob: Job? = null
+    private var expiryWatcherJob: Job? = null
     private var isClosingPlayer: Boolean = false
     private var idleCloseTimeoutMs: Long = 0L
     private var lastUserInteractionAtMs: Long = 0L
@@ -62,12 +68,7 @@ class PlayerActivityNative : ComponentActivity() {
         fallbackStarted = true
 
         presenceManager.sendOfflinePresence()
-
-        Toast.makeText(
-            this,
-            "Native decoder gagal, beralih ke ExoPlayer",
-            Toast.LENGTH_SHORT
-        ).show()
+        Toast.makeText(this, "Native decoder gagal, beralih ke ExoPlayer", Toast.LENGTH_SHORT).show()
 
         startActivity(
             Intent(this, PlayerActivityExo::class.java).apply {
@@ -75,6 +76,42 @@ class PlayerActivityNative : ComponentActivity() {
             }
         )
         finish()
+    }
+
+    private fun startExpiryWatcher() {
+        expiryWatcherJob?.cancel()
+        expiryWatcherJob = lifecycleScope.launch {
+            delay(60_000.milliseconds)
+            while (true) {
+                if (!AuthRepository.isLoggedIn(this@PlayerActivityNative)) {
+                    startActivity(
+                        Intent(this@PlayerActivityNative, LoginActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    finish()
+                    return@launch
+                }
+
+                if (AuthRepository.isExpiredNow(this@PlayerActivityNative) ||
+                    AuthRepository.probeExpiredFromPlaylistUrl(this@PlayerActivityNative) ||
+                    AuthRepository.probeExpiredFromLoginIfNeeded(this@PlayerActivityNative)
+                ) {
+                    startActivity(
+                        Intent(this@PlayerActivityNative, ExpiredActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    finish()
+                    return@launch
+                }
+
+                delay(30_000.milliseconds)
+            }
+        }
+    }
+
+    private fun stopExpiryWatcher() {
+        expiryWatcherJob?.cancel()
+        expiryWatcherJob = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,7 +143,7 @@ class PlayerActivityNative : ComponentActivity() {
                 View.SYSTEM_UI_FLAG_VISIBLE
             }
         } catch (e: Exception) {
-            android.util.Log.w("PlayerActivityNative", "Failed to hide system UI: ${e.message}")
+            Log.w("PlayerActivityNative", "Failed to hide system UI: ${e.message}")
         }
 
         requestedOrientation = resolvePlayerRequestedOrientation(this)
@@ -147,7 +184,7 @@ class PlayerActivityNative : ComponentActivity() {
                     ChannelRepository.loadChannels(this)
                     val channel = ChannelRepository.getChannelById(selectedId)
                     if (channel != null) {
-                        playChannelDirect(channel)
+                        switchChannelInPlace(channel)
                     }
                 }
             }
@@ -161,122 +198,195 @@ class PlayerActivityNative : ComponentActivity() {
             setBackgroundColor(android.graphics.Color.BLACK)
         }
 
-        val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
-        val aspectSetting = prefs.getString("aspect_ratio", "Fit") ?: "Fit"
-
         val vv = ResizableVideoView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                android.view.Gravity.CENTER,
             )
-            resizeMode = aspectSetting
+            resizeMode = PlaybackSettings.getAspectRatio(this@PlayerActivityNative)
             setOnClickListener {
                 overlayController?.show()
+            }
+            setOnPreparedListener { mp ->
+                activeMediaPlayer = mp
+                selectedAudioTrackOrder = 0
+                mp.isLooping = false
+                applyAudioChannelBalance(mp, PlaybackSettings.getAudioChannelMode(this@PlayerActivityNative))
+                setVideoSize(mp.videoWidth, mp.videoHeight)
+                mp.setOnVideoSizeChangedListener { _, w, h ->
+                    if (w > 0 && h > 0) setVideoSize(w, h)
+                }
+                if (!isPlaying) {
+                    start()
+                }
+                presenceManager.startHeartbeat()
+            }
+            setOnErrorListener { _, _, _ ->
+                Log.w("PlayerActivityNative", "Native player error, falling back to ExoPlayer")
+                startFallbackPlayer(channelId)
+                true
             }
         }
         videoView = vv
         rootLayout.addView(vv)
 
         overlayController = PlayerChannelOverlayController(this, rootLayout) { channel ->
-            playChannelDirect(channel)
+            switchChannelInPlace(channel)
         }
 
         setContentView(rootLayout)
+    }
 
-        lifecycleScope.launch {
-            ChannelRepository.loadChannels(this@PlayerActivityNative)
-            val resolvedChannel = try {
-                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityNative, channelId)
+    private fun applyAudioChannelBalance(mp: MediaPlayer?, mode: Int) {
+        if (mp == null) return
+        try {
+            when (mode) {
+                ChannelMixerAudioProcessor.MODE_LEFT_ONLY -> mp.setVolume(1f, 0f)
+                ChannelMixerAudioProcessor.MODE_RIGHT_ONLY -> mp.setVolume(0f, 1f)
+                else -> mp.setVolume(1f, 1f)
+            }
+        } catch (e: Exception) {
+            Log.w("PlayerActivityNative", "applyAudioChannelBalance failed: ${e.message}")
+        }
+    }
+
+    private fun toggleAudioTrackOrLrChannel() {
+        val mp = activeMediaPlayer
+        if (mp != null) {
+            try {
+                val infos = mp.trackInfo
+                val audioIndices = mutableListOf<Int>()
+                val audioLabels = mutableListOf<String>()
+                infos?.forEachIndexed { idx, ti ->
+                    if (ti != null && ti.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) {
+                        audioIndices.add(idx)
+                        val lang = ti.language?.trim().orEmpty()
+                        val label = if (lang.isNotEmpty() && !lang.equals("und", ignoreCase = true)) {
+                            "Track ${audioIndices.size} (${lang.uppercase(Locale.US)})"
+                        } else {
+                            "Track ${audioIndices.size}"
+                        }
+                        audioLabels.add(label)
+                    }
+                }
+                if (audioIndices.size > 1) {
+                    selectedAudioTrackOrder = (selectedAudioTrackOrder + 1) % audioIndices.size
+                    mp.selectTrack(audioIndices[selectedAudioTrackOrder])
+                    Toast.makeText(this, "Audio: ${audioLabels[selectedAudioTrackOrder]}", Toast.LENGTH_SHORT).show()
+                    return
+                }
             } catch (e: Exception) {
-                android.util.Log.e("PlayerActivityNative", "Error fetching stream info", e)
+                Log.w("PlayerActivityNative", "Discrete track switch failed, falling back to L/R balance", e)
+            }
+        }
+
+        val curMode = PlaybackSettings.getAudioChannelMode(this)
+        val (newMode, label) = PlaybackSettings.nextAudioChannelMode(curMode)
+        PlaybackSettings.setAudioChannelMode(this, newMode)
+        applyAudioChannelBalance(mp, newMode)
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun loadAndPlayChannel(targetId: Int) {
+        channelLoadJob?.cancel()
+        fallbackStarted = false
+        activeMediaPlayer = null
+
+        channelLoadJob = lifecycleScope.launch {
+            ChannelRepository.loadChannels(this@PlayerActivityNative)
+            val fetched = try {
+                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityNative, targetId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("PlayerActivityNative", "Error fetching stream info", e)
                 null
             }
 
-            if (resolvedChannel == null) {
+            if (targetId != channelId) return@launch
+
+            if (fetched == null) {
                 Toast.makeText(this@PlayerActivityNative, "Channel tidak ditemukan", Toast.LENGTH_SHORT).show()
-                finish()
                 return@launch
             }
 
-            val streamUrl = resolvedChannel.url.trim()
+            val resolved = DrmPlaybackHelper.resolveChannelForPlayback(fetched)
+            val streamUrl = resolved.url.trim()
             if (streamUrl.isBlank()) {
                 Toast.makeText(this@PlayerActivityNative, "URL stream kosong", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            // Redirect DRM, DASH (.mpd), Radio, or MX Player channels automatically
+            val isRadio = resolved.category.contains("radio", ignoreCase = true)
+            val needsExo = DrmPlaybackHelper.requiresExoDrm(resolved) || DrmPlaybackHelper.isDashMpdUrl(streamUrl)
+            val useMx = PlaybackSettings.isUseMxPlayer(this@PlayerActivityNative) && !needsExo
+            if (isRadio || needsExo || useMx) {
+                stopPlaybackOnly()
+                if (isRadio) {
+                    PlayerIntents.launchPlayer(this@PlayerActivityNative, resolved)
+                } else {
+                    PlayerIntents.dispatchResolvedChannel(this@PlayerActivityNative, resolved)
+                }
                 finish()
                 return@launch
             }
 
-            currentChannelIndex = ChannelRepository.getChannelsOrderedForActiveLiveTab(this@PlayerActivityNative, channelId)
-                .indexOfFirst { it.id == channelId }
+            currentChannelIndex = ChannelRepository.getChannelsOrderedForActiveLiveTab(this@PlayerActivityNative, targetId)
+                .indexOfFirst { it.id == targetId }
                 .coerceAtLeast(0)
+            overlayController?.setCurrentChannelId(targetId)
+            ChannelRepository.addToRecentlyWatched(this@PlayerActivityNative, targetId)
 
-            overlayController?.setCurrentChannelId(channelId)
-
-            presenceManager.sendOnlinePresence(resolvedChannel.name, resolvedChannel.url)
-            presenceManager.startHeartbeat()
-
-            launch {
-                try {
-                    if (AuthRepository.probeExpiredFromPlaylistUrl(this@PlayerActivityNative) ||
-                        AuthRepository.probeExpiredFromLoginIfNeeded(this@PlayerActivityNative)
-                    ) {
-                        startActivity(Intent(this@PlayerActivityNative, ExpiredActivity::class.java))
-                        finish()
-                    }
-                } catch (_: Exception) {
-                }
+            try {
+                presenceManager.sendOnlinePresence(resolved.name, resolved.url)
+            } catch (_: Exception) {
             }
 
+            val vv = videoView ?: return@launch
+            vv.resizeMode = PlaybackSettings.getAspectRatio(this@PlayerActivityNative)
             vv.post {
+                if (isFinishing || isDestroyed || targetId != channelId) return@post
                 runCatching {
-                    val headers = DrmPlaybackHelper.parseStreamHeaders(resolvedChannel.drmLicenseUrl)
+                    vv.stopPlayback()
+                    val headers = DrmPlaybackHelper.parseStreamHeaders(resolved.drmLicenseUrl)
                     if (headers.isNotEmpty()) {
                         vv.setVideoURI(streamUrl.toUri(), headers)
                     } else {
                         vv.setVideoURI(streamUrl.toUri())
                     }
                 }.onFailure {
-                    Toast.makeText(
-                        this@PlayerActivityNative,
-                        "Native player error",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    Toast.makeText(this@PlayerActivityNative, "Native player error", Toast.LENGTH_SHORT).show()
                 }
-            }
-
-            vv.setOnPreparedListener { mp ->
-                mp.isLooping = false
-                vv.setVideoSize(mp.videoWidth, mp.videoHeight)
-                if (!vv.isPlaying) {
-                    vv.start()
-                }
-            }
-
-            vv.setOnErrorListener { _, _, _ ->
-                android.util.Log.w(
-                    "PlayerActivityNative",
-                    "Native player error, falling back to ExoPlayer"
-                )
-                startFallbackPlayer(channelId)
-                true
-            }
-
-            vv.setOnInfoListener { _, _, _ ->
-                false
             }
         }
     }
 
-    private fun openChannelList() {
-        if (!::channelListLauncher.isInitialized) return
-        channelListLauncher.launch(ChannelListActivity.createIntent(this, channelId))
+    private fun switchChannelInPlace(channel: Channel) {
+        if (channel.id == channelId) return
+        channelId = channel.id
+        intent.putExtra("CHANNEL_ID", channel.id)
+        overlayController?.setCurrentChannelId(channel.id)
+        presenceManager.stopHeartbeat()
+        applyAudioChannelBalance(activeMediaPlayer, ChannelMixerAudioProcessor.MODE_STEREO)
+        try {
+            activeMediaPlayer?.setVolume(0f, 0f)
+        } catch (_: Exception) {
+        }
+        loadAndPlayChannel(channel.id)
     }
 
     private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
         if (overlayController?.isVisible() == true) {
-            if (overlayController?.dispatchKeyEvent(event) == true) {
-                return true
+            return overlayController?.dispatchKeyEvent(event) == true
+        }
+
+        if (PlaybackSettings.isAudioLrKey(event)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                toggleAudioTrackOrLrChannel()
             }
-            return false
+            return true
         }
 
         if (overlayController?.dispatchKeyEvent(event) == true) {
@@ -284,15 +394,6 @@ class PlayerActivityNative : ComponentActivity() {
         }
 
         val keyCode = event.keyCode
-
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val digit = digitFromKeyCode(keyCode)
-            if (digit != null) {
-                onNumericDigitPressed(digit)
-                return true
-            }
-        }
-
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
@@ -301,11 +402,7 @@ class PlayerActivityNative : ComponentActivity() {
             KeyEvent.KEYCODE_MENU,
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (numericChannelInput.isNotEmpty()) {
-                        commitNumericChannelSelection()
-                    } else {
-                        overlayController?.show()
-                    }
+                    overlayController?.show()
                 }
                 return true
             }
@@ -345,82 +442,36 @@ class PlayerActivityNative : ComponentActivity() {
             if (currentIndex < activeChannels.size - 1) currentIndex + 1 else 0
         }
 
-        playChannelDirect(activeChannels[newIndex])
+        switchChannelInPlace(activeChannels[newIndex])
     }
 
-    private fun playChannelDirect(channel: Channel) {
-        channelId = channel.id
-        overlayController?.setCurrentChannelId(channel.id)
-        val intent = Intent(this, PlayerActivityNative::class.java).apply {
-            putExtra("CHANNEL_ID", channel.id)
+    override fun onStart() {
+        super.onStart()
+        if (channelId > 0) {
+            loadAndPlayChannel(channelId)
         }
-        setIntent(intent)
-        recreate()
-    }
-
-    private fun digitFromKeyCode(keyCode: Int): Int? {
-        return when (keyCode) {
-            KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> 0
-            KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> 1
-            KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> 2
-            KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> 3
-            KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> 4
-            KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> 5
-            KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> 6
-            KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> 7
-            KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> 8
-            KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> 9
-            else -> null
-        }
-    }
-
-    private fun onNumericDigitPressed(digit: Int) {
-        if (numericChannelInput.length >= 4) numericChannelInput.setLength(0)
-        if (numericChannelInput.isEmpty() && digit == 0) return
-
-        numericChannelInput.append(digit)
-        val typed = numericChannelInput.toString().toIntOrNull() ?: return
-
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = Runnable {
-            commitNumericChannelSelection()
-        }
-        uiHandler.postDelayed(numericCommitRunnable!!, NUMERIC_INPUT_COMMIT_MS)
-    }
-
-    private fun commitNumericChannelSelection() {
-        val typed = numericChannelInput.toString().toIntOrNull()
-        numericChannelInput.setLength(0)
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = null
-
-        if (typed == null || typed <= 0) return
-
-        ChannelRepository.loadChannels(this)
-        val allRaw = ChannelRepository.getAllChannels()
-        val channels = ChannelRepository.sortLiveChannelsLocalSportsFirst(allRaw)
-        val index = typed - 1
-        if (index !in channels.indices) {
-            Toast.makeText(this, "Channel $typed tidak ada", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val target = channels[index]
-        if (target.id == channelId) return
-        playChannelDirect(target)
     }
 
     override fun onResume() {
         super.onResume()
+        requestedOrientation = resolvePlayerRequestedOrientation(this)
+        videoView?.let {
+            it.resizeMode = PlaybackSettings.getAspectRatio(this)
+            it.requestLayout()
+        }
+        startExpiryWatcher()
         startIdleCloseWatcher()
     }
 
     override fun onPause() {
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = null
-        numericChannelInput.setLength(0)
         stopIdleCloseWatcher()
+        stopExpiryWatcher()
         super.onPause()
+    }
+
+    override fun onUserLeaveHint() {
+        TvHomeRecommendations.syncForLauncherRefreshBlocking(applicationContext)
+        super.onUserLeaveHint()
     }
 
     override fun onUserInteraction() {
@@ -463,10 +514,6 @@ class PlayerActivityNative : ComponentActivity() {
 
                 val idleFor = SystemClock.elapsedRealtime() - lastUserInteractionAtMs
                 if (idleFor >= timeout) {
-                    android.util.Log.d(
-                        "PlayerActivityNative",
-                        "Idle timeout reached (${timeout}ms), showing confirmation dialog"
-                    )
                     showIdleConfirmationDialog()
                     return
                 }
@@ -533,36 +580,43 @@ class PlayerActivityNative : ComponentActivity() {
         uiHandler.postDelayed(idleCountdownRunnable!!, 1000L)
     }
 
+    private fun stopPlaybackOnly() {
+        channelLoadJob?.cancel()
+        channelLoadJob = null
+        activeMediaPlayer = null
+        presenceManager.stopHeartbeat()
+        runCatching {
+            videoView?.stopPlayback()
+        }
+    }
+
     private fun closePlayerAndFinish(reason: String) {
         if (isClosingPlayer) return
         if (isFinishing || isDestroyed) return
         isClosingPlayer = true
 
-        android.util.Log.d("PlayerActivityNative", "Closing player & finishing (reason=$reason)")
-
+        Log.d("PlayerActivityNative", "Closing player & finishing (reason=$reason)")
         presenceManager.sendOfflinePresence()
 
         try {
             stopIdleCloseWatcher()
+            stopExpiryWatcher()
         } catch (_: Exception) {
         }
 
-        runCatching {
-            videoView?.stopPlayback()
-        }
+        stopPlaybackOnly()
         videoView = null
-
         finish()
     }
 
     override fun onStop() {
         super.onStop()
-        closePlayerAndFinish("stop")
+        stopPlaybackOnly()
     }
 
     override fun onDestroy() {
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = null
+        overlayController?.destroy()
+        overlayController = null
         if (::presenceManager.isInitialized) {
             presenceManager.dispose()
         }
@@ -582,9 +636,6 @@ class ResizableVideoView(context: android.content.Context) : android.widget.Vide
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = getDefaultSize(videoWidth, widthMeasureSpec)
-        val height = getDefaultSize(videoHeight, heightMeasureSpec)
-
         if (videoWidth > 0 && videoHeight > 0) {
             val widthSpecSize = MeasureSpec.getSize(widthMeasureSpec)
             val heightSpecSize = MeasureSpec.getSize(heightMeasureSpec)
@@ -592,7 +643,13 @@ class ResizableVideoView(context: android.content.Context) : android.widget.Vide
             var viewWidth = widthSpecSize
             var viewHeight = heightSpecSize
 
-            when (resizeMode) {
+            val effectiveMode = VideoDisplayHelper.effectiveAspectRatioSetting(
+                resizeMode,
+                videoWidth,
+                videoHeight,
+            )
+
+            when (effectiveMode) {
                 "Fill" -> {
                     setMeasuredDimension(viewWidth, viewHeight)
                     return
@@ -628,10 +685,6 @@ class ResizableVideoView(context: android.content.Context) : android.widget.Vide
                         viewWidth = (viewHeight * targetAspect).toInt()
                     }
                     setMeasuredDimension(viewWidth, viewHeight)
-                    return
-                }
-                else -> {
-                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
                     return
                 }
             }

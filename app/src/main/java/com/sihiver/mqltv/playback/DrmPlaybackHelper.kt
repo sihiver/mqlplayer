@@ -39,6 +39,7 @@ object DrmPlaybackHelper {
     private const val PREFIX_CLEARKEY = "clearkey:"
     private const val PREFIX_CLEARKEY_HEX = "clearkey-hex:"
     private const val HDR_SEGMENT = "hdr:"
+    private const val LIC_HDR_SEGMENT = "lichdr:"
 
     /** Window live DASH lama (channel tersimpan sebelum v216 tanpa query di JSON). */
     private const val LIVE_WINDOW_SEC = 7800L
@@ -160,8 +161,8 @@ object DrmPlaybackHelper {
         val streamUrl = channel.url.trim()
         val drmRaw = stripNonDrmSegments(channel.drmLicenseUrl.trim())
         val liveConfig = MediaItem.LiveConfiguration.Builder()
-            .setTargetOffsetMs(4_000L)
-            .setMinOffsetMs(1_500L)
+            .setTargetOffsetMs(5_000L)
+            .setMinOffsetMs(2_000L)
             .setMaxOffsetMs(15_000L)
             .setMinPlaybackSpeed(0.98f)
             .setMaxPlaybackSpeed(1.02f)
@@ -387,30 +388,70 @@ object DrmPlaybackHelper {
         return ""
     }
 
-    private fun resolveV216WidevineDrmPart(item: JSONObject): String {
-        val headerLicenseRaw = item.optString("header_license", "").trim()
-        if (headerLicenseRaw.isNotBlank() && !headerLicenseRaw.equals("none", ignoreCase = true)) {
-            try {
-                val widevine = JSONObject(headerLicenseRaw).optString("widevine", "").trim()
-                if (widevine.startsWith("http://", ignoreCase = true) ||
-                    widevine.startsWith("https://", ignoreCase = true)
-                ) {
-                    return widevine
-                }
-            } catch (_: Exception) {
-                // ignore
+    fun requiresExoDrm(channel: Channel): Boolean {
+        val sanitized = sanitizeForPlayback(channel.drmLicenseUrl)
+        if (sanitized.isBlank()) return false
+        return stripNonDrmSegments(sanitized).trim().isNotBlank()
+    }
+
+    private fun extractJsonObjectOrString(item: JSONObject, vararg keys: String): String {
+        for (k in keys) {
+            if (!item.has(k) || item.isNull(k)) continue
+            val raw = item.opt(k)
+            if (raw is JSONObject) return raw.toString()
+            if (raw is String) {
+                val s = raw.trim()
+                if (s.isNotBlank() && !s.equals("null", ignoreCase = true) && s != "{}") return s
             }
         }
-        val urlLicense = item.optString("url_license", "").ifBlank {
-            item.optString("drm_key", "").ifBlank { item.optString("drmKey", "") }
-        }.trim()
-
-        if (urlLicense.startsWith("http://", ignoreCase = true) ||
-            urlLicense.startsWith("https://", ignoreCase = true)
-        ) {
-            return urlLicense
-        }
         return ""
+    }
+
+    private fun resolveV216WidevineDrmPart(item: JSONObject): String {
+        val headerLicenseRaw = extractJsonObjectOrString(
+            item,
+            "header_license",
+            "headerLicense",
+            "licenseHeaders",
+            "drmHeaders",
+        )
+        var widevineUrl = ""
+        val licenseHeaders = mutableMapOf<String, String>()
+        if (headerLicenseRaw.isNotBlank() && !headerLicenseRaw.equals("none", ignoreCase = true)) {
+            val decoded = decodeHeaderMap(headerLicenseRaw)
+            decoded.forEach { (k, v) ->
+                if (k.equals("widevine", ignoreCase = true)) {
+                    if (v.startsWith("http://", ignoreCase = true) || v.startsWith("https://", ignoreCase = true)) {
+                        widevineUrl = v
+                    }
+                } else if (!k.equals("old_key", ignoreCase = true)) {
+                    licenseHeaders[k] = v
+                }
+            }
+        }
+        if (widevineUrl.isBlank()) {
+            val urlLicense = item.optString("url_license", "")
+                .ifBlank { item.optString("urlLicense", "") }
+                .ifBlank { item.optString("licenseUrl", "") }
+                .ifBlank { item.optString("license_url", "") }
+                .ifBlank { item.optString("drm_key", "") }
+                .ifBlank { item.optString("drmKey", "") }
+                .trim()
+            if (urlLicense.startsWith("http://", ignoreCase = true) ||
+                urlLicense.startsWith("https://", ignoreCase = true)
+            ) {
+                widevineUrl = urlLicense
+            }
+        }
+        if (widevineUrl.isBlank()) return ""
+        if (licenseHeaders.isEmpty()) return widevineUrl
+        val licHdrJson = JSONObject()
+        licenseHeaders.forEach { (k, v) -> licHdrJson.put(k, v) }
+        val encodedLicHdr = LIC_HDR_SEGMENT + Base64.encodeToString(
+            licHdrJson.toString().toByteArray(Charsets.UTF_8),
+            Base64.NO_WRAP,
+        )
+        return "$widevineUrl|$encodedLicHdr"
     }
 
     fun looksLikeClearKeyPayload(value: String): Boolean {
@@ -472,29 +513,41 @@ object DrmPlaybackHelper {
         return headers
     }
 
-    /** Pisahkan bagian DRM (boleh berisi `|` untuk header Widevine) dari segmen `hdr:` atau `Key=Value`. */
+    /** Pisahkan bagian DRM (termasuk `lichdr:` / header lisensi Widevine) dari segmen `hdr:` atau stream `Key=Value`. */
     private fun splitDrmAndHeaders(raw: String): Pair<String, Map<String, String>> {
         val drmParts = mutableListOf<String>()
         val streamHeaders = mutableMapOf<String, String>()
         for (part in raw.split("|")) {
             val p = part.trim()
             if (p.isBlank()) continue
-            if (p.startsWith(HDR_SEGMENT, ignoreCase = true)) {
+            if (p.startsWith(LIC_HDR_SEGMENT, ignoreCase = true)) {
+                drmParts.add(p)
+            } else if (p.startsWith(HDR_SEGMENT, ignoreCase = true)) {
                 streamHeaders.putAll(decodeHeaderMap(p.removePrefix(HDR_SEGMENT).trim()))
             } else if (p.contains("=") && !p.startsWith("http://", ignoreCase = true) && !p.startsWith("https://", ignoreCase = true)) {
                 val key = p.substringBefore("=").trim()
                 val value = p.substringAfter("=").trim()
-                val headerName = when {
-                    key.equals("http-user-agent", ignoreCase = true) || key.equals("user-agent", ignoreCase = true) || key.equals("ua", ignoreCase = true) -> "User-Agent"
-                    key.equals("http-referrer", ignoreCase = true) || key.equals("referer", ignoreCase = true) || key.equals("referrer", ignoreCase = true) -> "Referer"
-                    key.equals("origin", ignoreCase = true) -> "Origin"
-                    key.equals("authorization", ignoreCase = true) || key.equals("auth", ignoreCase = true) -> "Authorization"
-                    else -> key
-                }
-                if (headerName.isNotBlank() && value.isNotBlank()) {
-                    streamHeaders[headerName] = value
-                } else {
+                val hasWidevineUrl = drmParts.firstOrNull()?.let {
+                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                } == true
+                val isVlcStreamOpt = key.equals("http-user-agent", ignoreCase = true) ||
+                    key.equals("http-referrer", ignoreCase = true)
+                if (hasWidevineUrl && !isVlcStreamOpt && key.isNotBlank() && value.isNotBlank()) {
+                    // Preserve legacy inline `https://widevine.url|Authorization=...` license headers
                     drmParts.add(p)
+                } else {
+                    val headerName = when {
+                        key.equals("http-user-agent", ignoreCase = true) || key.equals("user-agent", ignoreCase = true) || key.equals("ua", ignoreCase = true) -> "User-Agent"
+                        key.equals("http-referrer", ignoreCase = true) || key.equals("referer", ignoreCase = true) || key.equals("referrer", ignoreCase = true) -> "Referer"
+                        key.equals("origin", ignoreCase = true) -> "Origin"
+                        key.equals("authorization", ignoreCase = true) || key.equals("auth", ignoreCase = true) -> "Authorization"
+                        else -> key
+                    }
+                    if (headerName.isNotBlank() && value.isNotBlank()) {
+                        streamHeaders[headerName] = value
+                    } else {
+                        drmParts.add(p)
+                    }
                 }
             } else {
                 drmParts.add(p)
@@ -648,16 +701,31 @@ object DrmPlaybackHelper {
             }
             val customHeaders = mutableMapOf<String, String>()
             if (parts.size > 1) {
-                parts.drop(1).forEach { header ->
-                    if (header.trim().startsWith(HDR_SEGMENT, ignoreCase = true)) return@forEach
-                    val keyValue = header.split("=", limit = 2)
-                    if (keyValue.size == 2) {
-                        customHeaders[keyValue[0].trim()] = keyValue[1].trim()
+                parts.drop(1).forEach { segment ->
+                    val trimmed = segment.trim()
+                    when {
+                        trimmed.startsWith(HDR_SEGMENT, ignoreCase = true) -> Unit
+                        trimmed.startsWith(LIC_HDR_SEGMENT, ignoreCase = true) -> {
+                            customHeaders.putAll(
+                                decodeHeaderMap(trimmed.removePrefix(LIC_HDR_SEGMENT).trim())
+                            )
+                        }
+                        else -> {
+                            val keyValue = trimmed.split("=", limit = 2)
+                            if (keyValue.size == 2) {
+                                customHeaders[keyValue[0].trim()] = keyValue[1].trim()
+                            }
+                        }
                     }
                 }
             }
+            val customUa = customHeaders.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
             val httpFactory = OkHttpDataSource.Factory(okHttpClient)
-                .setUserAgent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
+                .setUserAgent(customUa)
             val drmCallback = HttpMediaDrmCallback(actualLicenseUrl, httpFactory)
             customHeaders.forEach { (k, v) -> drmCallback.setKeyRequestProperty(k, v) }
             DefaultDrmSessionManager.Builder()

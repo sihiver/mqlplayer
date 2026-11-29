@@ -1,9 +1,9 @@
 package com.sihiver.mqltv
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,18 +14,21 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import com.sihiver.mqltv.model.Channel
+import com.sihiver.mqltv.playback.ChannelMixerAudioProcessor
 import com.sihiver.mqltv.playback.DrmPlaybackHelper
+import com.sihiver.mqltv.playback.PlaybackSettings
+import com.sihiver.mqltv.playback.VideoDisplayHelper
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
 import com.sihiver.mqltv.service.PresenceManager
 import com.sihiver.mqltv.tv.TvHomeRecommendations
-import com.sihiver.mqltv.playback.VideoDisplayHelper
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,19 +36,24 @@ import kotlinx.coroutines.launch
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.time.Duration.Companion.milliseconds
 
 class PlayerActivityVLC : ComponentActivity() {
 
     private companion object {
-        private const val NUMERIC_INPUT_COMMIT_MS = 1_200L
+        // LibVLC 3 vlc_aout.h stereo-mode constants
+        private const val VLC_STEREO_MODE_STEREO = 1
+        private const val VLC_STEREO_MODE_LEFT = 3
+        private const val VLC_STEREO_MODE_RIGHT = 4
     }
 
     private var libVLC: LibVLC? = null
     private var vlcPlayer: MediaPlayer? = null
     private lateinit var videoLayout: VLCVideoLayout
     private var channelId: Int = -1
+    private var activeResolvedChannel: Channel? = null
     private var overlayController: PlayerChannelOverlayController? = null
 
     private var isVideoReady = false
@@ -54,11 +62,6 @@ class PlayerActivityVLC : ComponentActivity() {
     private var isChangingChannel = false
 
     private val uiHandler = Handler(Looper.getMainLooper())
-
-    private var lastNumericDigitAtMs = 0L
-
-    private val numericChannelInput = StringBuilder()
-    private var numericCommitRunnable: Runnable? = null
 
     private lateinit var channelListLauncher: ActivityResultLauncher<Intent>
 
@@ -75,7 +78,6 @@ class PlayerActivityVLC : ComponentActivity() {
 
     private lateinit var presenceManager: PresenceManager
 
-    // Flag untuk HW→SW fallback: true = sudah pakai SW karena HW gagal di perangkat ini
     private var forceSoftwareDecoder: Boolean = false
     private var hwFallbackJob: Job? = null
     private var channelSwitchJob: Job? = null
@@ -83,8 +85,6 @@ class PlayerActivityVLC : ComponentActivity() {
     private fun startExpiryWatcher() {
         expiryWatcherJob?.cancel()
         expiryWatcherJob = lifecycleScope.launch {
-            // Initial delay: beri waktu sync background selesai sebelum cek expiry pertama kali.
-            // onCreate sudah melakukan isExpiredNow() check sinkron, watcher ini hanya periodik.
             delay(60_000.milliseconds)
             while (true) {
                 if (!AuthRepository.isLoggedIn(this@PlayerActivityVLC)) {
@@ -96,25 +96,10 @@ class PlayerActivityVLC : ComponentActivity() {
                     return@launch
                 }
 
-                if (AuthRepository.isExpiredNow(this@PlayerActivityVLC)) {
-                    startActivity(
-                        Intent(this@PlayerActivityVLC, ExpiredActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                    finish()
-                    return@launch
-                }
-
-                if (AuthRepository.probeExpiredFromPlaylistUrl(this@PlayerActivityVLC)) {
-                    startActivity(
-                        Intent(this@PlayerActivityVLC, ExpiredActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                    finish()
-                    return@launch
-                }
-
-                if (AuthRepository.probeExpiredFromLoginIfNeeded(this@PlayerActivityVLC)) {
+                if (AuthRepository.isExpiredNow(this@PlayerActivityVLC) ||
+                    AuthRepository.probeExpiredFromPlaylistUrl(this@PlayerActivityVLC) ||
+                    AuthRepository.probeExpiredFromLoginIfNeeded(this@PlayerActivityVLC)
+                ) {
                     startActivity(
                         Intent(this@PlayerActivityVLC, ExpiredActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -141,14 +126,12 @@ class PlayerActivityVLC : ComponentActivity() {
             return minutes.toLong() * 60L * 1000L
         }
 
-        // Backward compat
         val hours = prefs.getInt("idle_close_hours", -1)
         if (hours >= 0) {
             if (hours <= 0) return 0L
             return hours.toLong() * 60L * 60L * 1000L
         }
 
-        // Default to 1 hour (60 minutes) if not set
         return 60L * 60L * 1000L
     }
 
@@ -170,10 +153,6 @@ class PlayerActivityVLC : ComponentActivity() {
 
                 val idleFor = SystemClock.elapsedRealtime() - lastUserInteractionAtMs
                 if (idleFor >= timeout) {
-                    Log.d(
-                        "PlayerActivityVLC",
-                        "Idle timeout reached (${timeout}ms), showing confirmation dialog"
-                    )
                     showIdleConfirmationDialog()
                     return
                 }
@@ -196,7 +175,6 @@ class PlayerActivityVLC : ComponentActivity() {
     }
 
     private fun showIdleConfirmationDialog() {
-        // Stop watcher first so we don't trigger multiple dialogs
         stopIdleCloseWatcher()
 
         var countdownSeconds = 60
@@ -247,14 +225,11 @@ class PlayerActivityVLC : ComponentActivity() {
     }
 
     private fun closePlayerAndFinish(reason: String) {
-        // Important for VLC: release/detach BEFORE the Surface is torn down, otherwise libVLC can crash.
         Log.d("PlayerActivityVLC", "Closing player (reason=$reason)")
-        
-        // Send offline presence
         presenceManager.sendOfflinePresence()
-        
         try {
             stopIdleCloseWatcher()
+            stopExpiryWatcher()
         } catch (_: Exception) {
         }
         try {
@@ -265,92 +240,13 @@ class PlayerActivityVLC : ComponentActivity() {
         finish()
     }
 
-    private fun digitFromKeyCode(keyCode: Int): Int? {
-        return when (keyCode) {
-            KeyEvent.KEYCODE_0 -> 0
-            KeyEvent.KEYCODE_1 -> 1
-            KeyEvent.KEYCODE_2 -> 2
-            KeyEvent.KEYCODE_3 -> 3
-            KeyEvent.KEYCODE_4 -> 4
-            KeyEvent.KEYCODE_5 -> 5
-            KeyEvent.KEYCODE_6 -> 6
-            KeyEvent.KEYCODE_7 -> 7
-            KeyEvent.KEYCODE_8 -> 8
-            KeyEvent.KEYCODE_9 -> 9
-            KeyEvent.KEYCODE_NUMPAD_0 -> 0
-            KeyEvent.KEYCODE_NUMPAD_1 -> 1
-            KeyEvent.KEYCODE_NUMPAD_2 -> 2
-            KeyEvent.KEYCODE_NUMPAD_3 -> 3
-            KeyEvent.KEYCODE_NUMPAD_4 -> 4
-            KeyEvent.KEYCODE_NUMPAD_5 -> 5
-            KeyEvent.KEYCODE_NUMPAD_6 -> 6
-            KeyEvent.KEYCODE_NUMPAD_7 -> 7
-            KeyEvent.KEYCODE_NUMPAD_8 -> 8
-            KeyEvent.KEYCODE_NUMPAD_9 -> 9
-            else -> null
-        }
-    }
-
-    private fun onNumericDigitPressed(digit: Int) {
-        if (numericChannelInput.length >= 4) numericChannelInput.setLength(0)
-        if (numericChannelInput.isEmpty() && digit == 0) return
-
-        numericChannelInput.append(digit)
-        val typed = numericChannelInput.toString().toIntOrNull() ?: return
-
-        lastNumericDigitAtMs = SystemClock.elapsedRealtime()
-
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = Runnable {
-            commitNumericChannelSelection()
-        }
-        uiHandler.postDelayed(numericCommitRunnable!!, NUMERIC_INPUT_COMMIT_MS)
-    }
-
-    private fun commitNumericChannelSelection() {
-        val typed = numericChannelInput.toString().toIntOrNull()
-        numericChannelInput.setLength(0)
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = null
-
-        if (typed == null || typed <= 0) return
-
-        ChannelRepository.loadChannels(this)
-        val allRaw = ChannelRepository.getAllChannels()
-        val channels = ChannelRepository.sortLiveChannelsLocalSportsFirst(allRaw)
-        val index = typed - 1
-        if (index !in channels.indices) {
-            android.widget.Toast.makeText(this, "Channel $typed tidak ada", android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val target = channels[index]
-        if (target.id == channelId) return
-        playChannelDirect(target)
-    }
-
     override fun onDestroy() {
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = null
+        overlayController?.destroy()
+        overlayController = null
         if (::presenceManager.isInitialized) {
             presenceManager.dispose()
         }
         super.onDestroy()
-    }
-
-    private data class VideoSettings(
-        val orientation: String,
-        val acceleration: String,
-        val aspectRatio: String
-    )
-
-    private fun readVideoSettings(): VideoSettings {
-        val prefs = getSharedPreferences("video_settings", MODE_PRIVATE)
-        return VideoSettings(
-            orientation = prefs.getString("orientation", "Sensor Landscape") ?: "Sensor Landscape",
-            acceleration = prefs.getString("acceleration", "HW (Hardware)") ?: "HW (Hardware)",
-            aspectRatio = prefs.getString("aspect_ratio", "Fit") ?: "Fit"
-        )
     }
 
     override fun onUserLeaveHint() {
@@ -361,14 +257,13 @@ class PlayerActivityVLC : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyPlaybackOrientation()
+        val (vw, vh) = currentVlcVideoSize()
+        applyAspectRatioSetting(vlcPlayer, PlaybackSettings.getAspectRatio(this), vw, vh)
         startExpiryWatcher()
         startIdleCloseWatcher()
     }
 
     override fun onPause() {
-        numericCommitRunnable?.let(uiHandler::removeCallbacks)
-        numericCommitRunnable = null
-        numericChannelInput.setLength(0)
         stopIdleCloseWatcher()
         stopExpiryWatcher()
         super.onPause()
@@ -379,7 +274,6 @@ class PlayerActivityVLC : ComponentActivity() {
         setIntent(intent)
         val newId = intent.getIntExtra("CHANNEL_ID", -1)
         if (newId > 0 && newId != channelId) {
-            Log.d("PlayerActivityVLC", "onNewIntent received new channel ID: $newId")
             ChannelRepository.loadChannels(this)
             val channel = ChannelRepository.getChannelById(newId)
             if (channel != null) {
@@ -396,55 +290,70 @@ class PlayerActivityVLC : ComponentActivity() {
         requestedOrientation = resolvePlayerRequestedOrientation(this)
     }
 
-    private fun hwFlagsForAcceleration(setting: String): Pair<Boolean, Boolean> {
-        return when (setting) {
-            "SW (Software)" -> false to false
-            "HW+ (Hardware+)" -> true to true
-            else -> true to false
+    private fun vlcStereoModeForAudioSetting(mode: Int): Int {
+        return when (mode) {
+            ChannelMixerAudioProcessor.MODE_LEFT_ONLY -> VLC_STEREO_MODE_LEFT
+            ChannelMixerAudioProcessor.MODE_RIGHT_ONLY -> VLC_STEREO_MODE_RIGHT
+            else -> VLC_STEREO_MODE_STEREO
         }
     }
 
-    private fun avcodecHwOptionForAcceleration(setting: String): String {
-        return when (setting) {
-            "SW (Software)" -> "--avcodec-hw=none"
-            "HW (Hardware)" -> "--avcodec-hw=mediacodec"
-            "HW+ (Hardware+)" -> "--avcodec-hw=any"
-            else -> "--avcodec-hw=any"
-        }
-    }
+    private fun configureVlcMedia(media: Media, resolved: Channel) {
+        val hwMode = PlaybackSettings.getVlcHwDecoderMode(this)
+        val useHw = !forceSoftwareDecoder && hwMode != PlaybackSettings.VLC_HW_OFF
+        val forceOnly = PlaybackSettings.isVlcHwForceOnly(this) || hwMode == PlaybackSettings.VLC_HW_PLUS
+        val hwImpl = PlaybackSettings.getVlcHwImpl(this)
+        val cachingMs = PlaybackSettings.getVlcNetworkCachingMs(this)
+        val deinterlace = PlaybackSettings.isVlcDeinterlace(this)
+        val audioChannelMode = PlaybackSettings.getAudioChannelMode(this)
 
-    private fun applyHwDecoderToMedia(media: Media, accelerationSetting: String) {
-        val (enabled, force) = hwFlagsForAcceleration(accelerationSetting)
-        try {
-            media.setHWDecoderEnabled(enabled, force)
-        } catch (e: Exception) {
-            Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
-        }
-    }
-
-    private fun configureVlcMedia(media: Media, resolved: Channel, accelerationSetting: String) {
-        if (forceSoftwareDecoder) {
+        if (!useHw) {
             try {
                 media.setHWDecoderEnabled(false, false)
             } catch (e: Exception) {
-                Log.w("PlayerActivityVLC", "setHWDecoderEnabled failed", e)
+                Log.w("PlayerActivityVLC", "setHWDecoderEnabled(false) failed", e)
             }
         } else {
-            applyHwDecoderToMedia(media, accelerationSetting)
+            val implName = when (hwImpl) {
+                PlaybackSettings.VLC_IMPL_MEDIACODEC -> "mediacodec_jni"
+                PlaybackSettings.VLC_IMPL_MEDIACODEC_NDK -> "mediacodec_ndk"
+                else -> if (Build.VERSION.SDK_INT >= 21) "mediacodec_ndk" else "mediacodec_jni"
+            }
+            val codecSpec = if (forceOnly) implName else "$implName,all"
+            media.addOption(":codec=$codecSpec")
+            media.addOption(":mediacodec-dr")
+            try {
+                media.setHWDecoderEnabled(true, forceOnly)
+            } catch (e: Exception) {
+                Log.w("PlayerActivityVLC", "setHWDecoderEnabled(true) failed", e)
+            }
         }
-        media.addOption(":network-caching=1500")
-        media.addOption(":live-caching=1500")
+
+        if (deinterlace && !useHw) {
+            media.addOption(":deinterlace=1")
+            media.addOption(":deinterlace-mode=yadif")
+        } else {
+            media.addOption(":deinterlace=0")
+        }
+
+        media.addOption(":network-caching=$cachingMs")
+        media.addOption(":live-caching=$cachingMs")
+        media.addOption(":file-caching=$cachingMs")
+        media.addOption(":stereo-mode=${vlcStereoModeForAudioSetting(audioChannelMode)}")
+
         val streamHeaders = DrmPlaybackHelper.parseStreamHeaders(resolved.drmLicenseUrl)
         var hasUa = false
         streamHeaders.forEach { (key, value) ->
-            if (key.isNotBlank() && value.isNotBlank() && !value.equals("null", ignoreCase = true) && !value.equals("none", ignoreCase = true)) {
+            if (key.isNotBlank() && value.isNotBlank() &&
+                !value.equals("null", ignoreCase = true) &&
+                !value.equals("none", ignoreCase = true)
+            ) {
                 when {
                     key.equals("User-Agent", ignoreCase = true) -> {
                         media.addOption(":http-user-agent=$value")
                         hasUa = true
                     }
                     key.equals("Referer", ignoreCase = true) -> media.addOption(":http-referrer=$value")
-                    key.equals("Origin", ignoreCase = true) -> media.addOption(":http-origin=$value")
                 }
             }
         }
@@ -453,23 +362,21 @@ class PlayerActivityVLC : ComponentActivity() {
         }
     }
 
-    private fun setPlayerAspectRatio(player: MediaPlayer?, ratio: String?) {
+    private fun currentVlcVideoSize(): Pair<Int, Int> {
+        val p = vlcPlayer ?: return 0 to 0
         try {
-            player?.javaClass?.getMethod("setAspectRatio", String::class.java)?.invoke(player, ratio)
+            val vt: IMedia.VideoTrack? = p.currentVideoTrack
+            if (vt != null && vt.width > 0 && vt.height > 0) {
+                return vt.width to vt.height
+            }
         } catch (_: Exception) {
         }
+        return 0 to 0
     }
 
-    private fun setPlayerCropGeometry(player: MediaPlayer?, crop: String?) {
+    private fun setPlayerCropGeometry(player: MediaPlayer, crop: String?) {
         try {
-            player?.javaClass?.getMethod("setCropGeometry", String::class.java)?.invoke(player, crop)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun setPlayerScale(player: MediaPlayer?, scale: Float) {
-        try {
-            player?.javaClass?.getMethod("setScale", java.lang.Float.TYPE)?.invoke(player, scale)
+            player.javaClass.getMethod("setCropGeometry", String::class.java).invoke(player, crop)
         } catch (_: Exception) {
         }
     }
@@ -480,59 +387,62 @@ class PlayerActivityVLC : ComponentActivity() {
         videoWidth: Int = 0,
         videoHeight: Int = 0,
     ) {
+        if (player == null) return
         val effective = VideoDisplayHelper.effectiveAspectRatioSetting(
             aspectRatioSetting,
             videoWidth,
             videoHeight,
         )
-        // Use reflection to stay compatible across libvlc versions
-        when (effective) {
-            "Fill" -> {
-                // Typical TV is 16:9; cropping to 16:9 fills screen.
-                setPlayerAspectRatio(player, null)
-                setPlayerCropGeometry(player, "16:9")
-                setPlayerScale(player, 0f)
+        try {
+            when (effective) {
+                "Fill" -> {
+                    player.videoScale = MediaPlayer.ScaleType.SURFACE_FILL
+                    player.aspectRatio = null
+                    setPlayerCropGeometry(player, "16:9")
+                    player.scale = 0f
+                }
+                "Zoom" -> {
+                    player.videoScale = MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+                    player.aspectRatio = null
+                    setPlayerCropGeometry(player, null)
+                    player.scale = 0f
+                }
+                "16:9" -> {
+                    player.videoScale = MediaPlayer.ScaleType.SURFACE_16_9
+                    setPlayerCropGeometry(player, null)
+                    player.scale = 0f
+                    player.aspectRatio = "16:9"
+                }
+                "4:3" -> {
+                    player.videoScale = MediaPlayer.ScaleType.SURFACE_4_3
+                    setPlayerCropGeometry(player, null)
+                    player.scale = 0f
+                    player.aspectRatio = "4:3"
+                }
+                else -> {
+                    player.videoScale = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+                    setPlayerCropGeometry(player, null)
+                    player.aspectRatio = null
+                    player.scale = 0f
+                }
             }
-            "Zoom" -> {
-                setPlayerAspectRatio(player, null)
-                setPlayerCropGeometry(player, null)
-                setPlayerScale(player, 1.25f)
-            }
-            "16:9" -> {
-                setPlayerCropGeometry(player, null)
-                setPlayerScale(player, 0f)
-                setPlayerAspectRatio(player, "16:9")
-            }
-            "4:3" -> {
-                setPlayerCropGeometry(player, null)
-                setPlayerScale(player, 0f)
-                setPlayerAspectRatio(player, "4:3")
-            }
-            else -> {
-                // Fit
-                setPlayerCropGeometry(player, null)
-                setPlayerAspectRatio(player, null)
-                setPlayerScale(player, 0f)
-            }
+        } catch (e: Exception) {
+            Log.w("PlayerActivityVLC", "applyAspectRatioSetting failed: ${e.message}")
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+
         val baseCallback = window.callback
         window.callback = object : Window.Callback by baseCallback {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 return if (handlePlayerKeyEvent(event)) true else baseCallback.dispatchKeyEvent(event)
             }
         }
-        
-        Log.d("PlayerActivityVLC", "onCreate - using VLC player")
-        
-        // Initialize presence manager for tracking user online/offline status
+
         presenceManager = PresenceManager(this)
 
-        // Safety gate
         if (!AuthRepository.isLoggedIn(this)) {
             startActivity(
                 Intent(this, LoginActivity::class.java)
@@ -550,14 +460,14 @@ class PlayerActivityVLC : ComponentActivity() {
             finish()
             return
         }
-        
+
         applyPlaybackOrientation()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setFlags(
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         )
-        
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (overlayController?.isVisible() == true) {
@@ -575,12 +485,12 @@ class PlayerActivityVLC : ComponentActivity() {
                     ChannelRepository.loadChannels(this)
                     val channel = ChannelRepository.getChannelById(selectedId)
                     if (channel != null) {
-                        playChannelDirect(channel)
+                        playChannel(channel)
                     }
                 }
             }
         }
-        
+
         val rootLayout = FrameLayout(this).apply {
             layoutParams = android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -588,8 +498,7 @@ class PlayerActivityVLC : ComponentActivity() {
             )
             setBackgroundColor(android.graphics.Color.BLACK)
         }
-        
-        // Use VLCVideoLayout - the official way to display VLC video
+
         videoLayout = VLCVideoLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -598,17 +507,17 @@ class PlayerActivityVLC : ComponentActivity() {
             keepScreenOn = true
         }
         rootLayout.addView(videoLayout)
-        
+
         videoLayout.setOnClickListener {
             overlayController?.show()
         }
-        
+
         overlayController = PlayerChannelOverlayController(this, rootLayout) { channel ->
             playChannel(channel)
         }
-        
+
         setContentView(rootLayout)
-        
+
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = run {
             val isTvDevice = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
@@ -620,31 +529,26 @@ class PlayerActivityVLC : ComponentActivity() {
                     View.SYSTEM_UI_FLAG_FULLSCREEN or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             } else {
-                // On mobile, keep navigation bar visible so BACK works.
                 View.SYSTEM_UI_FLAG_VISIBLE
             }
         }
-        
+
         channelId = intent.getIntExtra("CHANNEL_ID", -1)
     }
 
-    private fun openChannelList() {
-        if (!::channelListLauncher.isInitialized) return
-        channelListLauncher.launch(ChannelListActivity.createIntent(this, channelId))
-    }
-    
     override fun onStart() {
         super.onStart()
         initializePlayer()
     }
-    
+
     override fun onStop() {
         super.onStop()
         releasePlayer()
     }
-    
+
     private fun initializePlayer() {
         lifecycleScope.launch {
+            ChannelRepository.loadChannels(this@PlayerActivityVLC)
             val ch = try {
                 ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityVLC, channelId)
             } catch (e: Exception) {
@@ -653,7 +557,7 @@ class PlayerActivityVLC : ComponentActivity() {
             }
             if (ch == null) {
                 runOnUiThread {
-                    android.widget.Toast.makeText(this@PlayerActivityVLC, "Channel tidak ditemukan", android.widget.Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@PlayerActivityVLC, "Channel tidak ditemukan", Toast.LENGTH_SHORT).show()
                     finish()
                 }
                 return@launch
@@ -662,118 +566,108 @@ class PlayerActivityVLC : ComponentActivity() {
         }
     }
 
+    private fun handOffToPreferredPlayerIfNeeded(resolved: Channel): Boolean {
+        val isRadio = resolved.category.contains("radio", ignoreCase = true)
+        val needsExoDrm = DrmPlaybackHelper.requiresExoDrm(resolved)
+        val useMx = PlaybackSettings.isUseMxPlayer(this) && !needsExoDrm
+        if (!isRadio && !needsExoDrm && !useMx) return false
+
+        releasePlayer()
+        if (isRadio) {
+            PlayerIntents.launchPlayer(this, resolved)
+        } else {
+            PlayerIntents.dispatchResolvedChannel(this, resolved)
+        }
+        finish()
+        return true
+    }
+
     private fun setupPlayerWithChannel(ch: Channel) {
         try {
-            val settings = readVideoSettings()
             val resolved = DrmPlaybackHelper.resolveChannelForPlayback(ch)
-            
-            Log.d("PlayerActivityVLC", "Playing: ${resolved.name}, URL: ${resolved.url}")
-            overlayController?.setCurrentChannelId(resolved.id)
+            if (handOffToPreferredPlayerIfNeeded(resolved)) return
 
-            // Semua jalur putar (grid, overlay, nomor, CH±) lewat initializePlayer
+            activeResolvedChannel = resolved
+            val aspectRatio = PlaybackSettings.getAspectRatio(this)
+            val cachingMs = PlaybackSettings.getVlcNetworkCachingMs(this)
+            val hwMode = PlaybackSettings.getVlcHwDecoderMode(this)
+            val useHw = !forceSoftwareDecoder && hwMode != PlaybackSettings.VLC_HW_OFF
+            val forceHwOnly = PlaybackSettings.isVlcHwForceOnly(this)
+            val useTexture = PlaybackSettings.isVlcUseTexture(this)
+            val deinterlace = PlaybackSettings.isVlcDeinterlace(this)
+            val vout = PlaybackSettings.getVlcVout(this)
+
+            overlayController?.setCurrentChannelId(resolved.id)
             ChannelRepository.addToRecentlyWatched(this, resolved.id)
 
-            // Send online presence when initializing playback (cover starting from Home/MainActivity)
             try {
                 presenceManager.sendOnlinePresence(resolved.name, resolved.url)
             } catch (_: Exception) {
-                // ignore presence failures
             }
-            
+
             val options = arrayListOf(
                 "--aout=audiotrack",
                 "--avcodec-skiploopfilter=1",
                 "--avcodec-skip-frame=0",
                 "--avcodec-skip-idct=0",
-                "--network-caching=1500",
-                "--live-caching=1500",
-                "--file-caching=1500",
+                "--network-caching=$cachingMs",
+                "--live-caching=$cachingMs",
+                "--file-caching=$cachingMs",
                 "--drop-late-frames",
                 "--skip-frames",
                 "--no-spu",
                 "--no-osd",
                 "--no-sub-autodetect-file",
                 "--sub-track=-1",
-                // Jika sudah pernah gagal HW sebelumnya (dmabuf/SELinux block), langsung pakai SW
-                if (forceSoftwareDecoder) "--avcodec-hw=none" else avcodecHwOptionForAcceleration(settings.acceleration)
+                if (!useHw) "--avcodec-hw=none" else if (hwMode == PlaybackSettings.VLC_HW_ON) "--avcodec-hw=mediacodec" else "--avcodec-hw=any",
             )
-            
+
+            when (vout) {
+                PlaybackSettings.VLC_VOUT_GLES2 -> options.add("--vout=gles2")
+                PlaybackSettings.VLC_VOUT_ANDROID_DISPLAY,
+                PlaybackSettings.VLC_VOUT_ANDROID_SURFACE -> options.add("--vout=android_display")
+            }
+
+            if (deinterlace && !useHw) {
+                options.add("--deinterlace=1")
+                options.add("--deinterlace-mode=yadif")
+            } else {
+                options.add("--deinterlace=0")
+            }
+
             libVLC = LibVLC(this, options)
-            
+
             vlcPlayer = MediaPlayer(libVLC).apply {
-                // Mute audio dari awal sebelum event apapun
                 volume = 0
-                
                 setEventListener { event ->
                     when (event.type) {
-                        MediaPlayer.Event.Playing -> {
-                            Log.d("PlayerActivityVLC", "Event: Playing")
-                            presenceManager.startHeartbeat()
-                        }
-                        MediaPlayer.Event.Paused -> {
-                            Log.d("PlayerActivityVLC", "Event: Paused")
-                        }
-                        MediaPlayer.Event.Buffering -> {
-                            // No spinner needed
-                        }
-                        MediaPlayer.Event.Opening -> {
-                            Log.d("PlayerActivityVLC", "Event: Opening")
-                        }
-                        MediaPlayer.Event.Stopped -> {
-                            Log.d("PlayerActivityVLC", "Event: Stopped")
-                            presenceManager.stopHeartbeat()
-                        }
-                        MediaPlayer.Event.EndReached -> {
-                            Log.d("PlayerActivityVLC", "Event: EndReached")
-                            presenceManager.stopHeartbeat()
-                        }
+                        MediaPlayer.Event.Playing -> presenceManager.startHeartbeat()
+                        MediaPlayer.Event.Stopped,
+                        MediaPlayer.Event.EndReached -> presenceManager.stopHeartbeat()
                         MediaPlayer.Event.Vout -> {
-                            Log.d("PlayerActivityVLC", "Event: Vout count=${event.voutCount}")
                             if (event.voutCount > 0) {
-                                // HW decoder berhasil render video — batalkan fallback timer
                                 hwFallbackJob?.cancel()
                                 hwFallbackJob = null
-                                val vw = vlcPlayer?.let { p ->
-                                    try {
-                                        p.javaClass.getMethod("getVideoWidth").invoke(p) as? Int ?: 0
-                                    } catch (_: Exception) {
-                                        0
-                                    }
-                                } ?: 0
-                                val vh = vlcPlayer?.let { p ->
-                                    try {
-                                        p.javaClass.getMethod("getVideoHeight").invoke(p) as? Int ?: 0
-                                    } catch (_: Exception) {
-                                        0
-                                    }
-                                } ?: 0
-                                if (vw > 0 && vh > 0) {
-                                    applyAspectRatioSetting(vlcPlayer, settings.aspectRatio, vw, vh)
-                                }
+                                val (vw, vh) = currentVlcVideoSize()
+                                applyAspectRatioSetting(vlcPlayer, PlaybackSettings.getAspectRatio(this@PlayerActivityVLC), vw, vh)
                                 if (!isVideoReady) {
                                     isVideoReady = true
-                                    Log.d("PlayerActivityVLC", "Video ready (${if (forceSoftwareDecoder) "SW" else "HW"})")
                                 }
-                            } else if (event.voutCount == 0 && isVideoReady && !forceSoftwareDecoder) {
-                                // HW decoder (misal AV1 MediaCodec) kehilangan output vout saat playback -> otomatis ke SW
+                            } else if (event.voutCount == 0 && isVideoReady && !forceSoftwareDecoder && !forceHwOnly) {
                                 Log.w("PlayerActivityVLC", "HW decoder lost video output (vout=0) — switching to SW decoder")
                                 fallbackToSoftwareDecoder()
                             }
                         }
-                        MediaPlayer.Event.TimeChanged -> {
-                            // Video is playing
-                        }
                         MediaPlayer.Event.EncounteredError -> {
-                            Log.e("PlayerActivityVLC", "Event: Error")
                             presenceManager.stopHeartbeat()
-                            if (!forceSoftwareDecoder) {
+                            if (!forceSoftwareDecoder && !forceHwOnly) {
                                 fallbackToSoftwareDecoder()
                             } else {
                                 runOnUiThread {
-                                    android.widget.Toast.makeText(
+                                    Toast.makeText(
                                         this@PlayerActivityVLC,
                                         "Gagal memutar channel",
-                                        android.widget.Toast.LENGTH_SHORT
+                                        Toast.LENGTH_SHORT
                                     ).show()
                                 }
                             }
@@ -781,31 +675,22 @@ class PlayerActivityVLC : ComponentActivity() {
                     }
                 }
             }
-            
-            // Attach to VLCVideoLayout - handles surface internally
-            vlcPlayer?.attachViews(videoLayout, null, false, false)
-            
-            val media = Media(libVLC, Uri.parse(resolved.url)).apply {
-                configureVlcMedia(this, resolved, settings.acceleration)
-            }
 
+            vlcPlayer?.attachViews(videoLayout, null, false, useTexture)
+
+            val media = Media(libVLC, Uri.parse(resolved.url)).apply {
+                configureVlcMedia(this, resolved)
+            }
             vlcPlayer?.media = media
             media.release()
 
-            // Reset video ready state
             isVideoReady = false
             pendingPlay = false
-
-            // Langsung play dengan volume normal
             vlcPlayer?.volume = 100
-            applyAspectRatioSetting(vlcPlayer, settings.aspectRatio)
+            applyAspectRatioSetting(vlcPlayer, aspectRatio)
             vlcPlayer?.play()
 
-            Log.d("PlayerActivityVLC", "Video playing (${if (forceSoftwareDecoder) "SW forced" else settings.acceleration})")
-
-            // Jika memakai HW decoder, pasang fallback timer 4 detik.
-            // Jika video tidak muncul dalam waktu itu, kemungkinan dmabuf/SELinux block → beralih ke SW.
-            if (!forceSoftwareDecoder) {
+            if (useHw && !forceHwOnly) {
                 hwFallbackJob?.cancel()
                 hwFallbackJob = lifecycleScope.launch {
                     delay(4_000L)
@@ -815,16 +700,14 @@ class PlayerActivityVLC : ComponentActivity() {
                     }
                 }
             }
-            
         } catch (e: Exception) {
             Log.e("PlayerActivityVLC", "Error initializing player", e)
-            android.widget.Toast.makeText(this, "Error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun fallbackToSoftwareDecoder() {
         if (forceSoftwareDecoder) return
-        Log.w("PlayerActivityVLC", "Triggering software decoder fallback")
         forceSoftwareDecoder = true
         runOnUiThread {
             val playerToRelease = vlcPlayer
@@ -859,7 +742,6 @@ class PlayerActivityVLC : ComponentActivity() {
         isReleasingPlayer = true
         try {
             vlcPlayer?.apply {
-                // Mute dan stop audio dulu sebelum release
                 volume = 0
                 audioTrack = -1
                 try {
@@ -871,11 +753,8 @@ class PlayerActivityVLC : ComponentActivity() {
                 release()
             }
             vlcPlayer = null
-            
             libVLC?.release()
             libVLC = null
-            
-            // Reset saved audio track
             savedAudioTrack = -1
         } catch (e: Exception) {
             Log.e("PlayerActivityVLC", "Error releasing player", e)
@@ -883,13 +762,44 @@ class PlayerActivityVLC : ComponentActivity() {
             isReleasingPlayer = false
         }
     }
-    
-    private fun playChannel(ch: Channel) {
-        if (ch.id == channelId && isVideoReady) {
-            Log.d("PlayerActivityVLC", "Already on ${ch.name}, skip switch")
+
+    private fun toggleAudioTrackOrLrChannel() {
+        val player = vlcPlayer ?: return
+        val discreteTracks = player.audioTracks?.filter { it.id != -1 }.orEmpty()
+        if (discreteTracks.size > 1) {
+            val curId = player.audioTrack
+            val curIdx = discreteTracks.indexOfFirst { it.id == curId }
+            val nextTrack = discreteTracks[(curIdx + 1) % discreteTracks.size]
+            player.audioTrack = nextTrack.id
+            Toast.makeText(this, "Audio Track: ${nextTrack.name}", Toast.LENGTH_SHORT).show()
             return
         }
-        Log.d("PlayerActivityVLC", "playChannel called: ${ch.name}, id=${ch.id}")
+
+        val curMode = PlaybackSettings.getAudioChannelMode(this)
+        val (newMode, label) = PlaybackSettings.nextAudioChannelMode(curMode)
+        PlaybackSettings.setAudioChannelMode(this, newMode)
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
+
+        val resolved = activeResolvedChannel
+        val lib = libVLC
+        if (resolved != null && lib != null) {
+            try {
+                player.stop()
+                val media = Media(lib, Uri.parse(resolved.url)).apply {
+                    configureVlcMedia(this, resolved)
+                }
+                player.media = media
+                media.release()
+                player.volume = 100
+                player.play()
+            } catch (e: Exception) {
+                Log.w("PlayerActivityVLC", "Failed to apply VLC stereo-mode reload: ${e.message}")
+            }
+        }
+    }
+
+    private fun playChannel(ch: Channel) {
+        if (ch.id == channelId && isVideoReady) return
 
         channelSwitchJob?.cancel()
         hwFallbackJob?.cancel()
@@ -897,6 +807,7 @@ class PlayerActivityVLC : ComponentActivity() {
         isVideoReady = false
         savedAudioTrack = -1
         pendingPlay = false
+        forceSoftwareDecoder = false
 
         val targetId = ch.id
         channelId = targetId
@@ -916,44 +827,45 @@ class PlayerActivityVLC : ComponentActivity() {
                 if (targetId != channelId) return@launch
 
                 if (fetched == null) {
-                    android.widget.Toast.makeText(
+                    Toast.makeText(
                         this@PlayerActivityVLC,
                         "Gagal memuat channel ${ch.name}",
-                        android.widget.Toast.LENGTH_SHORT
+                        Toast.LENGTH_SHORT
                     ).show()
                     return@launch
                 }
 
                 val resolved = DrmPlaybackHelper.resolveChannelForPlayback(fetched)
+                if (handOffToPreferredPlayerIfNeeded(resolved)) return@launch
+
+                activeResolvedChannel = resolved
                 ChannelRepository.addToRecentlyWatched(this@PlayerActivityVLC, resolved.id)
                 try {
                     presenceManager.updateChannel(resolved.name, resolved.url)
                 } catch (_: Exception) {
                 }
 
-                // Di VLC 3.7.5+, re-attach ke SurfaceView yang sama bisa menyebabkan error
-                // "connect: already connected (cur=1 req=2)" jika detach sebelumnya belum selesai di level BufferQueue.
-                // Solusinya: Jangan hancurkan vlcPlayer, cukup ganti Media-nya saja beserta semua HTTP header-nya.
+                val hwMode = PlaybackSettings.getVlcHwDecoderMode(this@PlayerActivityVLC)
+                val useHw = hwMode != PlaybackSettings.VLC_HW_OFF
+                val forceHwOnly = PlaybackSettings.isVlcHwForceOnly(this@PlayerActivityVLC)
+
                 if (vlcPlayer != null && libVLC != null) {
                     try {
-                        val settings = readVideoSettings()
                         vlcPlayer?.stop()
                         val media = Media(libVLC, Uri.parse(resolved.url)).apply {
-                            configureVlcMedia(this, resolved, settings.acceleration)
+                            configureVlcMedia(this, resolved)
                         }
                         vlcPlayer?.media = media
                         media.release()
                         vlcPlayer?.volume = 100
-                        applyAspectRatioSetting(vlcPlayer, settings.aspectRatio)
+                        applyAspectRatioSetting(vlcPlayer, PlaybackSettings.getAspectRatio(this@PlayerActivityVLC))
                         vlcPlayer?.play()
-                        Log.d("PlayerActivityVLC", "Video playing (Media swapped with resolved URL & headers)")
 
-                        if (!forceSoftwareDecoder) {
+                        if (useHw && !forceHwOnly) {
                             hwFallbackJob?.cancel()
                             hwFallbackJob = lifecycleScope.launch {
                                 delay(4_000L)
                                 if (!isVideoReady) {
-                                    Log.w("PlayerActivityVLC", "HW decoder timeout (swap) — falling back to SW decoder")
                                     fallbackToSoftwareDecoder()
                                 }
                             }
@@ -964,9 +876,8 @@ class PlayerActivityVLC : ComponentActivity() {
                     }
                 }
 
-                // Fallback jika vlcPlayer belum ada atau gagal swap
                 releasePlayer()
-                delay(300L)
+                delay(200L)
                 if (targetId == channelId) {
                     setupPlayerWithChannel(resolved)
                 }
@@ -975,18 +886,17 @@ class PlayerActivityVLC : ComponentActivity() {
             }
         }
     }
-    
-    // Direct play untuk D-pad / nomor channel — delegasikan ke playChannel agar URL ter-resolve & in-place swap
-    private fun playChannelDirect(ch: Channel) {
-        playChannel(ch)
-    }
-    
+
     private fun handlePlayerKeyEvent(event: KeyEvent): Boolean {
         if (overlayController?.isVisible() == true) {
-            if (overlayController?.dispatchKeyEvent(event) == true) {
-                return true
+            return overlayController?.dispatchKeyEvent(event) == true
+        }
+
+        if (PlaybackSettings.isAudioLrKey(event)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                toggleAudioTrackOrLrChannel()
             }
-            return false
+            return true
         }
 
         if (overlayController?.dispatchKeyEvent(event) == true) {
@@ -994,16 +904,6 @@ class PlayerActivityVLC : ComponentActivity() {
         }
 
         val keyCode = event.keyCode
-
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val digit = digitFromKeyCode(keyCode)
-            if (digit != null) {
-                onNumericDigitPressed(digit)
-                return true
-            }
-        }
-
-        // Consume both DOWN and UP for OK/ENTER/MENU so we don't double-trigger.
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
@@ -1012,12 +912,7 @@ class PlayerActivityVLC : ComponentActivity() {
             KeyEvent.KEYCODE_MENU,
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    // If user is typing a number, confirm it instead of opening list.
-                    if (numericChannelInput.isNotEmpty()) {
-                        commitNumericChannelSelection()
-                    } else {
-                        overlayController?.show()
-                    }
+                    overlayController?.show()
                 }
                 return true
             }
@@ -1032,25 +927,21 @@ class PlayerActivityVLC : ComponentActivity() {
             activeChannels = ChannelRepository.sortLiveChannelsLocalSportsFirst(ChannelRepository.getAllChannels())
             currentIndex = activeChannels.indexOfFirst { it.id == channelId }
         }
+        if (currentIndex == -1 || activeChannels.isEmpty()) return false
 
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                if (currentIndex > 0) playChannel(activeChannels[currentIndex - 1])
+                val prevIdx = if (currentIndex > 0) currentIndex - 1 else activeChannels.size - 1
+                playChannel(activeChannels[prevIdx])
                 return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                if (currentIndex >= 0 && currentIndex < activeChannels.size - 1) {
-                    playChannel(activeChannels[currentIndex + 1])
-                }
+                val nextIdx = if (currentIndex < activeChannels.size - 1) currentIndex + 1 else 0
+                playChannel(activeChannels[nextIdx])
                 return true
             }
         }
 
         return false
-    }
-    
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        // Handled by dispatchKeyEvent
-        return super.onKeyDown(keyCode, event)
     }
 }
