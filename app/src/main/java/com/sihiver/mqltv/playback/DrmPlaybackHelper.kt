@@ -51,15 +51,22 @@ object DrmPlaybackHelper {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .addInterceptor { chain ->
+            .addNetworkInterceptor { chain ->
                 val req = chain.request()
                 val resp = chain.proceed(req)
                 if (resp.code >= 400) {
+                    val bodyPreview = try {
+                        resp.peekBody(256).string().replace('\n', ' ')
+                    } catch (_: Exception) {
+                        ""
+                    }
                     android.util.Log.w(
                         "DrmPlaybackHelper",
                         "OkHttp HTTP ${resp.code} for ${req.method} ${req.url}" +
-                            " | UA=${req.header("User-Agent")}" +
-                            " | Referer=${req.header("Referer")}"
+                            " | x-cache=${resp.header("x-cache")}" +
+                            " | server=${resp.header("server")}" +
+                            " | reqHeaders=${req.headers.toMultimap()}" +
+                            " | body=$bodyPreview"
                     )
                 }
                 resp
@@ -86,13 +93,14 @@ object DrmPlaybackHelper {
         }
         val customUa = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
         val effectiveUa = customUa.takeIf { !it.isNullOrBlank() } ?: userAgent
+        val nonUaHeaders = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
 
-        android.util.Log.d("DrmPlaybackHelper", "createHttpDataSourceFactory: effectiveUa=$effectiveUa, headers=$headers")
+        android.util.Log.d("DrmPlaybackHelper", "createHttpDataSourceFactory: effectiveUa=$effectiveUa, headers=$nonUaHeaders")
 
         val factory = OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(effectiveUa)
-        if (headers.isNotEmpty()) {
-            factory.setDefaultRequestProperties(headers)
+        if (nonUaHeaders.isNotEmpty()) {
+            factory.setDefaultRequestProperties(nonUaHeaders)
         }
         return factory
     }
