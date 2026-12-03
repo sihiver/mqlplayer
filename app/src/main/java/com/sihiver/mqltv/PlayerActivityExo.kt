@@ -7,11 +7,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -42,6 +44,7 @@ import com.sihiver.mqltv.playback.ChannelMixerAudioProcessor
 import com.sihiver.mqltv.playback.DiscontinuityIgnoringAudioSink
 import com.sihiver.mqltv.playback.DrmPlaybackHelper
 import com.sihiver.mqltv.playback.PlaybackSettings
+import com.sihiver.mqltv.playback.StreamLoadingHelper
 import com.sihiver.mqltv.playback.VideoDisplayHelper
 import com.sihiver.mqltv.repository.AuthRepository
 import com.sihiver.mqltv.repository.ChannelRepository
@@ -82,6 +85,7 @@ class PlayerActivityExo : ComponentActivity() {
     private var channelLoadJob: Job? = null
     private var autoRetryJob: Job? = null
     private var autoRetryCount: Int = 0
+    private var loadingHelper: StreamLoadingHelper? = null
 
     private val stallWatchdogRunnable = Runnable {
         if (isFinishing || isDestroyed || isClosingPlayer) return@Runnable
@@ -361,6 +365,18 @@ class PlayerActivityExo : ComponentActivity() {
 
         rootLayout.addView(playerView)
 
+        val density = resources.displayMetrics.density
+        val spinnerSize = (64f * density).toInt()
+        val loadingProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleLarge).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
+        rootLayout.addView(
+            loadingProgressBar,
+            FrameLayout.LayoutParams(spinnerSize, spinnerSize, Gravity.CENTER)
+        )
+        loadingHelper = StreamLoadingHelper(uiHandler, loadingProgressBar)
+
         overlayController = PlayerChannelOverlayController(this, rootLayout) { channel ->
             switchChannel(channel)
         }
@@ -622,6 +638,8 @@ class PlayerActivityExo : ComponentActivity() {
             ChannelRepository.addToRecentlyWatched(this, resolved.id)
 
             val mediaSource = DrmPlaybackHelper.buildMediaSource(this, resolved)
+            loadingHelper?.setStreamUrl(resolved.url)
+            loadingHelper?.scheduleShow()
 
             val existingPlayer = exoPlayer
             if (existingPlayer != null && activeDecoderMode == accelerationSetting) {
@@ -760,6 +778,7 @@ class PlayerActivityExo : ComponentActivity() {
                             autoRetryCount = 0
                             autoRetryJob?.cancel()
                             uiHandler.removeCallbacks(stallWatchdogRunnable)
+                            loadingHelper?.hideNow()
                             volume = 1f
                         }
 
@@ -767,10 +786,12 @@ class PlayerActivityExo : ComponentActivity() {
                             when (playbackState) {
                                 Player.STATE_IDLE -> {
                                     uiHandler.removeCallbacks(stallWatchdogRunnable)
+                                    loadingHelper?.hideNow()
                                     presenceManager.stopHeartbeat()
                                 }
                                 Player.STATE_READY -> {
                                     uiHandler.removeCallbacks(stallWatchdogRunnable)
+                                    loadingHelper?.hideNow()
                                     volume = 1f
                                     autoRetryCount = 0
                                     autoRetryJob?.cancel()
@@ -778,12 +799,14 @@ class PlayerActivityExo : ComponentActivity() {
                                 }
                                 Player.STATE_BUFFERING -> {
                                     if (playWhenReady) {
+                                        loadingHelper?.scheduleShow()
                                         uiHandler.removeCallbacks(stallWatchdogRunnable)
                                         uiHandler.postDelayed(stallWatchdogRunnable, BUFFERING_STALL_TIMEOUT_MS)
                                     }
                                 }
                                 Player.STATE_ENDED -> {
                                     uiHandler.removeCallbacks(stallWatchdogRunnable)
+                                    loadingHelper?.hideNow()
                                     presenceManager.stopHeartbeat()
                                 }
                             }
@@ -791,6 +814,7 @@ class PlayerActivityExo : ComponentActivity() {
 
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                             Log.e("PlayerActivityExo", "Player error (${error.errorCode}): ${error.message}", error)
+                            loadingHelper?.hideNow()
 
                             if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                                 seekToDefaultPosition()
@@ -955,6 +979,7 @@ class PlayerActivityExo : ComponentActivity() {
 
     private fun releasePlayer() {
         uiHandler.removeCallbacks(stallWatchdogRunnable)
+        loadingHelper?.hideNow()
         channelLoadJob?.cancel()
         channelLoadJob = null
         autoRetryJob?.cancel()
@@ -1026,6 +1051,7 @@ class PlayerActivityExo : ComponentActivity() {
         if (channel.id == channelId) return
         try {
             uiHandler.removeCallbacks(stallWatchdogRunnable)
+            loadingHelper?.hideNow()
             autoRetryJob?.cancel()
             autoRetryCount = 0
             hasRenderedFrameForCurrentMedia = false
