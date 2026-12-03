@@ -41,6 +41,12 @@ import kotlin.time.Duration.Companion.milliseconds
 @OptIn(UnstableApi::class)
 class PlayerActivityNative : ComponentActivity() {
 
+    private companion object {
+        private const val MAX_NATIVE_RETRIES = 8
+        private const val NATIVE_STALL_TIMEOUT_MS = 15_000L
+        private const val NATIVE_FREEZE_TIMEOUT_MS = 12_000L
+    }
+
     private var videoView: ResizableVideoView? = null
     private var activeMediaPlayer: MediaPlayer? = null
     private var selectedAudioTrackOrder: Int = 0
@@ -55,6 +61,15 @@ class PlayerActivityNative : ComponentActivity() {
     private lateinit var channelListLauncher: ActivityResultLauncher<Intent>
 
     private var channelLoadJob: Job? = null
+    private var nativeRetryJob: Job? = null
+    private var nativeRetryCount: Int = 0
+    private var prepared: Boolean = false
+    private var isBuffering: Boolean = false
+    private var firstFrameRendered: Boolean = false
+    private var waitingSinceMs: Long = 0L
+    private var lastPositionMs: Int = -1
+    private var lastPositionChangedAtMs: Long = 0L
+
     private var expiryWatcherJob: Job? = null
     private var isClosingPlayer: Boolean = false
     private var idleCloseTimeoutMs: Long = 0L
@@ -62,6 +77,64 @@ class PlayerActivityNative : ComponentActivity() {
     private var idleCloseRunnable: Runnable? = null
     private var idleDialog: android.app.AlertDialog? = null
     private var idleCountdownRunnable: Runnable? = null
+
+    private val nativeWatchdogRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed || isClosingPlayer) return
+            val vv = videoView
+            val now = SystemClock.elapsedRealtime()
+            if (vv == null || channelId <= 0) {
+                waitingSinceMs = 0L
+                uiHandler.postDelayed(this, 2_000L)
+                return
+            }
+
+            val playing = try {
+                prepared && vv.isPlaying
+            } catch (_: Throwable) {
+                false
+            }
+
+            if (!prepared || isBuffering || !playing) {
+                if (waitingSinceMs <= 0L) {
+                    waitingSinceMs = now
+                } else if (now - waitingSinceMs > NATIVE_STALL_TIMEOUT_MS && nativeRetryCount < MAX_NATIVE_RETRIES) {
+                    nativeRetryCount++
+                    Log.w(
+                        "PlayerActivityNative",
+                        "Watchdog: prepare/buffering stall > ${NATIVE_STALL_TIMEOUT_MS}ms; restarting ($nativeRetryCount/$MAX_NATIVE_RETRIES)",
+                    )
+                    waitingSinceMs = 0L
+                    loadAndPlayChannel(channelId, bypassCache = nativeRetryCount >= 2)
+                    uiHandler.postDelayed(this, 4_000L)
+                    return
+                }
+            } else {
+                waitingSinceMs = 0L
+                val pos = try {
+                    vv.currentPosition
+                } catch (_: Throwable) {
+                    lastPositionMs
+                }
+                if (lastPositionMs < 0 || pos != lastPositionMs) {
+                    lastPositionMs = pos
+                    lastPositionChangedAtMs = now
+                } else if (now - lastPositionChangedAtMs > NATIVE_FREEZE_TIMEOUT_MS && nativeRetryCount < MAX_NATIVE_RETRIES) {
+                    nativeRetryCount++
+                    Log.w(
+                        "PlayerActivityNative",
+                        "Watchdog: playback freeze > ${NATIVE_FREEZE_TIMEOUT_MS}ms; restarting ($nativeRetryCount/$MAX_NATIVE_RETRIES)",
+                    )
+                    lastPositionChangedAtMs = now
+                    loadAndPlayChannel(channelId, bypassCache = nativeRetryCount >= 2)
+                    uiHandler.postDelayed(this, 4_000L)
+                    return
+                }
+            }
+
+            uiHandler.postDelayed(this, 2_000L)
+        }
+    }
 
     private fun startFallbackPlayer(channelId: Int) {
         if (fallbackStarted) return
@@ -209,6 +282,7 @@ class PlayerActivityNative : ComponentActivity() {
                 overlayController?.show()
             }
             setOnPreparedListener { mp ->
+                prepared = true
                 activeMediaPlayer = mp
                 selectedAudioTrackOrder = 0
                 mp.isLooping = false
@@ -217,13 +291,60 @@ class PlayerActivityNative : ComponentActivity() {
                 mp.setOnVideoSizeChangedListener { _, w, h ->
                     if (w > 0 && h > 0) setVideoSize(w, h)
                 }
+                mp.setOnInfoListener { _, what, _ ->
+                    when (what) {
+                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> isBuffering = true
+                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> isBuffering = false
+                        MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                            firstFrameRendered = true
+                            nativeRetryCount = 0
+                            waitingSinceMs = 0L
+                            isBuffering = false
+                        }
+                    }
+                    false
+                }
                 if (!isPlaying) {
                     start()
                 }
                 presenceManager.startHeartbeat()
             }
-            setOnErrorListener { _, _, _ ->
-                Log.w("PlayerActivityNative", "Native player error, falling back to ExoPlayer")
+            setOnCompletionListener { mp ->
+                val dur = try { mp.duration } catch (_: Throwable) { 0 }
+                if (dur <= 0 && nativeRetryCount < MAX_NATIVE_RETRIES && !isFinishing && !isClosingPlayer) {
+                    nativeRetryCount++
+                    Log.w("PlayerActivityNative", "Live stream EOF/completion; reconnecting ($nativeRetryCount/$MAX_NATIVE_RETRIES)")
+                    val targetId = channelId
+                    nativeRetryJob?.cancel()
+                    nativeRetryJob = lifecycleScope.launch {
+                        delay(1_500L)
+                        if (!isFinishing && !isClosingPlayer && targetId == channelId) {
+                            loadAndPlayChannel(targetId, bypassCache = nativeRetryCount >= 2)
+                        }
+                    }
+                }
+            }
+            setOnErrorListener { _, what, extra ->
+                Log.e("PlayerActivityNative", "Native player error what=$what extra=$extra")
+                if (nativeRetryCount < MAX_NATIVE_RETRIES && !isFinishing && !isClosingPlayer) {
+                    nativeRetryCount++
+                    val delayMs = when (nativeRetryCount) {
+                        1 -> 1_500L
+                        2 -> 3_000L
+                        else -> 5_000L
+                    }
+                    Log.w("PlayerActivityNative", "Native error retry $nativeRetryCount/$MAX_NATIVE_RETRIES in ${delayMs}ms")
+                    val targetId = channelId
+                    nativeRetryJob?.cancel()
+                    nativeRetryJob = lifecycleScope.launch {
+                        delay(delayMs)
+                        if (!isFinishing && !isClosingPlayer && targetId == channelId) {
+                            loadAndPlayChannel(targetId, bypassCache = nativeRetryCount >= 2)
+                        }
+                    }
+                    return@setOnErrorListener true
+                }
+                Log.w("PlayerActivityNative", "Native retries exhausted, falling back to ExoPlayer")
                 startFallbackPlayer(channelId)
                 true
             }
@@ -288,15 +409,26 @@ class PlayerActivityNative : ComponentActivity() {
         Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
     }
 
-    private fun loadAndPlayChannel(targetId: Int) {
+    private fun loadAndPlayChannel(targetId: Int, bypassCache: Boolean = false) {
         channelLoadJob?.cancel()
+        nativeRetryJob?.cancel()
         fallbackStarted = false
         activeMediaPlayer = null
+        prepared = false
+        isBuffering = true
+        firstFrameRendered = false
+        waitingSinceMs = SystemClock.elapsedRealtime()
+        lastPositionMs = -1
+        lastPositionChangedAtMs = 0L
 
         channelLoadJob = lifecycleScope.launch {
             ChannelRepository.loadChannels(this@PlayerActivityNative)
             val fetched = try {
-                ChannelRepository.fetchChannelStreamInfo(this@PlayerActivityNative, targetId)
+                ChannelRepository.fetchChannelStreamInfo(
+                    this@PlayerActivityNative,
+                    targetId,
+                    bypassCache = bypassCache,
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -365,6 +497,7 @@ class PlayerActivityNative : ComponentActivity() {
 
     private fun switchChannelInPlace(channel: Channel) {
         if (channel.id == channelId) return
+        nativeRetryCount = 0
         channelId = channel.id
         intent.putExtra("CHANNEL_ID", channel.id)
         overlayController?.setCurrentChannelId(channel.id)
@@ -447,6 +580,8 @@ class PlayerActivityNative : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        uiHandler.removeCallbacks(nativeWatchdogRunnable)
+        uiHandler.postDelayed(nativeWatchdogRunnable, 2_000L)
         if (channelId > 0) {
             loadAndPlayChannel(channelId)
         }
@@ -581,9 +716,16 @@ class PlayerActivityNative : ComponentActivity() {
     }
 
     private fun stopPlaybackOnly() {
+        uiHandler.removeCallbacks(nativeWatchdogRunnable)
         channelLoadJob?.cancel()
         channelLoadJob = null
+        nativeRetryJob?.cancel()
+        nativeRetryJob = null
         activeMediaPlayer = null
+        prepared = false
+        isBuffering = false
+        firstFrameRendered = false
+        waitingSinceMs = 0L
         presenceManager.stopHeartbeat()
         runCatching {
             videoView?.stopPlayback()

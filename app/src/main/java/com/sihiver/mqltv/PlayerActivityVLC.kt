@@ -47,6 +47,9 @@ class PlayerActivityVLC : ComponentActivity() {
         private const val VLC_STEREO_MODE_STEREO = 1
         private const val VLC_STEREO_MODE_LEFT = 3
         private const val VLC_STEREO_MODE_RIGHT = 4
+
+        private const val MAX_VLC_RETRIES = 8
+        private const val VLC_STALL_TIMEOUT_MS = 15_000L
     }
 
     private var libVLC: LibVLC? = null
@@ -81,6 +84,59 @@ class PlayerActivityVLC : ComponentActivity() {
     private var forceSoftwareDecoder: Boolean = false
     private var hwFallbackJob: Job? = null
     private var channelSwitchJob: Job? = null
+    private var vlcRetryJob: Job? = null
+    private var vlcRetryCount: Int = 0
+    private var vlcStallWatchdogArmed: Boolean = false
+
+    private val vlcStallWatchdogRunnable = Runnable {
+        vlcStallWatchdogArmed = false
+        if (isFinishing || isDestroyed || isReleasingPlayer || vlcPlayer == null || libVLC == null) return@Runnable
+        if (vlcRetryCount < MAX_VLC_RETRIES) {
+            vlcRetryCount++
+            Log.w(
+                "PlayerActivityVLC",
+                "VLC buffering stall > ${VLC_STALL_TIMEOUT_MS}ms; auto-recovering ($vlcRetryCount/$MAX_VLC_RETRIES)",
+            )
+            scheduleVlcRetry(delayMs = 0L)
+        }
+    }
+
+    private fun scheduleVlcRetry(delayMs: Long) {
+        val targetId = channelId
+        val attempt = vlcRetryCount
+        vlcRetryJob?.cancel()
+        vlcRetryJob = lifecycleScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            if (isFinishing || isDestroyed || targetId != channelId) return@launch
+            if (attempt >= 2 && targetId > 0) {
+                ChannelRepository.invalidateStreamInfoCache(targetId)
+                val ch = ChannelRepository.getChannelById(targetId) ?: activeResolvedChannel
+                if (ch != null) {
+                    playChannel(ch, forceReload = true)
+                    return@launch
+                }
+            }
+            val resolved = activeResolvedChannel
+            val player = vlcPlayer
+            val lib = libVLC
+            if (resolved != null && player != null && lib != null) {
+                try {
+                    player.stop()
+                    val media = Media(lib, Uri.parse(resolved.url)).apply {
+                        configureVlcMedia(this, resolved)
+                    }
+                    player.media = media
+                    media.release()
+                    player.volume = 100
+                    player.play()
+                    return@launch
+                } catch (e: Exception) {
+                    Log.e("PlayerActivityVLC", "VLC retry failed", e)
+                }
+            }
+            initializePlayer()
+        }
+    }
 
     private fun startExpiryWatcher() {
         expiryWatcherJob?.cancel()
@@ -642,12 +698,36 @@ class PlayerActivityVLC : ComponentActivity() {
                 setEventListener { event ->
                     when (event.type) {
                         MediaPlayer.Event.Playing -> presenceManager.startHeartbeat()
+                        MediaPlayer.Event.Buffering -> {
+                            if (event.buffering < 100f) {
+                                if (!vlcStallWatchdogArmed) {
+                                    vlcStallWatchdogArmed = true
+                                    uiHandler.postDelayed(vlcStallWatchdogRunnable, VLC_STALL_TIMEOUT_MS)
+                                }
+                            } else {
+                                vlcStallWatchdogArmed = false
+                                uiHandler.removeCallbacks(vlcStallWatchdogRunnable)
+                            }
+                        }
+                        MediaPlayer.Event.TimeChanged -> {
+                            vlcRetryCount = 0
+                            vlcStallWatchdogArmed = false
+                            uiHandler.removeCallbacks(vlcStallWatchdogRunnable)
+                            vlcRetryJob?.cancel()
+                        }
                         MediaPlayer.Event.Stopped,
-                        MediaPlayer.Event.EndReached -> presenceManager.stopHeartbeat()
+                        MediaPlayer.Event.EndReached -> {
+                            vlcStallWatchdogArmed = false
+                            uiHandler.removeCallbacks(vlcStallWatchdogRunnable)
+                            presenceManager.stopHeartbeat()
+                        }
                         MediaPlayer.Event.Vout -> {
                             if (event.voutCount > 0) {
                                 hwFallbackJob?.cancel()
                                 hwFallbackJob = null
+                                vlcRetryCount = 0
+                                vlcStallWatchdogArmed = false
+                                uiHandler.removeCallbacks(vlcStallWatchdogRunnable)
                                 val (vw, vh) = currentVlcVideoSize()
                                 applyAspectRatioSetting(vlcPlayer, PlaybackSettings.getAspectRatio(this@PlayerActivityVLC), vw, vh)
                                 if (!isVideoReady) {
@@ -659,8 +739,19 @@ class PlayerActivityVLC : ComponentActivity() {
                             }
                         }
                         MediaPlayer.Event.EncounteredError -> {
+                            vlcStallWatchdogArmed = false
+                            uiHandler.removeCallbacks(vlcStallWatchdogRunnable)
                             presenceManager.stopHeartbeat()
-                            if (!forceSoftwareDecoder && !forceHwOnly) {
+                            if (vlcRetryCount < MAX_VLC_RETRIES) {
+                                vlcRetryCount++
+                                val delayMs = when (vlcRetryCount) {
+                                    1 -> 1_500L
+                                    2 -> 3_000L
+                                    else -> 5_000L
+                                }
+                                Log.w("PlayerActivityVLC", "VLC EncounteredError: auto-retry $vlcRetryCount/$MAX_VLC_RETRIES in ${delayMs}ms")
+                                scheduleVlcRetry(delayMs)
+                            } else if (!forceSoftwareDecoder && !forceHwOnly) {
                                 fallbackToSoftwareDecoder()
                             } else {
                                 runOnUiThread {
@@ -734,6 +825,10 @@ class PlayerActivityVLC : ComponentActivity() {
     }
 
     private fun releasePlayer() {
+        vlcStallWatchdogArmed = false
+        uiHandler.removeCallbacks(vlcStallWatchdogRunnable)
+        vlcRetryJob?.cancel()
+        vlcRetryJob = null
         channelSwitchJob?.cancel()
         channelSwitchJob = null
         hwFallbackJob?.cancel()
@@ -798,9 +893,14 @@ class PlayerActivityVLC : ComponentActivity() {
         }
     }
 
-    private fun playChannel(ch: Channel) {
-        if (ch.id == channelId && isVideoReady) return
+    private fun playChannel(ch: Channel, forceReload: Boolean = false) {
+        if (!forceReload && ch.id == channelId && isVideoReady) return
 
+        vlcStallWatchdogArmed = false
+        uiHandler.removeCallbacks(vlcStallWatchdogRunnable)
+        vlcRetryJob?.cancel()
+        vlcRetryJob = null
+        if (!forceReload) vlcRetryCount = 0
         channelSwitchJob?.cancel()
         hwFallbackJob?.cancel()
         isChangingChannel = true

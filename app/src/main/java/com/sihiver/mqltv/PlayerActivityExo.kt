@@ -30,8 +30,11 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import com.sihiver.mqltv.model.Channel
@@ -54,7 +57,8 @@ import kotlin.time.Duration.Companion.milliseconds
 class PlayerActivityExo : ComponentActivity() {
 
     private companion object {
-        private const val MAX_AUTO_RETRIES = 3
+        private const val MAX_AUTO_RETRIES = 8
+        private const val BUFFERING_STALL_TIMEOUT_MS = 15_000L
     }
 
     private var exoPlayer: ExoPlayer? = null
@@ -70,6 +74,7 @@ class PlayerActivityExo : ComponentActivity() {
 
     private var expiryWatcherJob: Job? = null
     private var forceSwDecoderFallback = false
+    private var hasRenderedFrameForCurrentMedia = false
     private var activeDecoderMode: String = ""
 
     private var isClosingPlayer: Boolean = false
@@ -77,6 +82,31 @@ class PlayerActivityExo : ComponentActivity() {
     private var channelLoadJob: Job? = null
     private var autoRetryJob: Job? = null
     private var autoRetryCount: Int = 0
+
+    private val stallWatchdogRunnable = Runnable {
+        if (isFinishing || isDestroyed || isClosingPlayer) return@Runnable
+        val player = exoPlayer ?: return@Runnable
+        if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+            if (autoRetryCount < MAX_AUTO_RETRIES) {
+                autoRetryCount++
+                val attempt = autoRetryCount
+                val retryChannelId = channelId
+                Log.w(
+                    "PlayerActivityExo",
+                    "Buffering stall > ${BUFFERING_STALL_TIMEOUT_MS}ms; auto-recovering ($attempt/$MAX_AUTO_RETRIES)",
+                )
+                autoRetryJob?.cancel()
+                if (attempt >= 2 && retryChannelId > 0) {
+                    ChannelRepository.invalidateStreamInfoCache(retryChannelId)
+                    initializePlayer(bypassCache = true)
+                } else {
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    player.play()
+                }
+            }
+        }
+    }
 
     private var idleCloseTimeoutMs: Long = 0L
     private var lastUserInteractionAtMs: Long = 0L
@@ -631,6 +661,31 @@ class PlayerActivityExo : ComponentActivity() {
             channelMixerAudioProcessor = mixer
 
             val renderersFactory = object : NextRenderersFactory(this@PlayerActivityExo) {
+                override fun buildAudioRenderers(
+                    context: android.content.Context,
+                    extensionRendererMode: Int,
+                    mediaCodecSelector: MediaCodecSelector,
+                    enableDecoderFallback: Boolean,
+                    audioSink: AudioSink,
+                    eventHandler: Handler,
+                    eventListener: AudioRendererEventListener,
+                    out: ArrayList<Renderer>
+                ) {
+                    // Prefer NextLib FfmpegAudioRenderer over Android MediaCodec AAC/audio decoders
+                    // to avoid 44.1kHz vs 48kHz HE-AAC sample-rate mismatches on older STBs (e.g. mt8127)
+                    // that cause periodic AudioSink discontinuities and video stalls.
+                    super.buildAudioRenderers(
+                        context,
+                        EXTENSION_RENDERER_MODE_PREFER,
+                        mediaCodecSelector,
+                        enableDecoderFallback,
+                        audioSink,
+                        eventHandler,
+                        eventListener,
+                        out
+                    )
+                }
+
                 override fun buildAudioSink(
                     context: android.content.Context,
                     enableFloatOutput: Boolean,
@@ -701,20 +756,36 @@ class PlayerActivityExo : ComponentActivity() {
                         }
 
                         override fun onRenderedFirstFrame() {
+                            hasRenderedFrameForCurrentMedia = true
+                            autoRetryCount = 0
+                            autoRetryJob?.cancel()
+                            uiHandler.removeCallbacks(stallWatchdogRunnable)
                             volume = 1f
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
                             when (playbackState) {
-                                Player.STATE_IDLE -> presenceManager.stopHeartbeat()
+                                Player.STATE_IDLE -> {
+                                    uiHandler.removeCallbacks(stallWatchdogRunnable)
+                                    presenceManager.stopHeartbeat()
+                                }
                                 Player.STATE_READY -> {
+                                    uiHandler.removeCallbacks(stallWatchdogRunnable)
                                     volume = 1f
                                     autoRetryCount = 0
                                     autoRetryJob?.cancel()
                                     presenceManager.startHeartbeat()
                                 }
-                                Player.STATE_BUFFERING -> Unit
-                                Player.STATE_ENDED -> presenceManager.stopHeartbeat()
+                                Player.STATE_BUFFERING -> {
+                                    if (playWhenReady) {
+                                        uiHandler.removeCallbacks(stallWatchdogRunnable)
+                                        uiHandler.postDelayed(stallWatchdogRunnable, BUFFERING_STALL_TIMEOUT_MS)
+                                    }
+                                }
+                                Player.STATE_ENDED -> {
+                                    uiHandler.removeCallbacks(stallWatchdogRunnable)
+                                    presenceManager.stopHeartbeat()
+                                }
                             }
                         }
 
@@ -731,11 +802,16 @@ class PlayerActivityExo : ComponentActivity() {
                             val ch = ChannelRepository.getChannelById(channelId)
                             val channelName = ch?.name ?: "Unknown"
 
-                            if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                            val isInitOrFormatError = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+                                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                                error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
                                 error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
                                 error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
-                            ) {
+
+                            val isRuntimeDecodeError = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED
+
+                            if (isInitOrFormatError || (isRuntimeDecodeError && !hasRenderedFrameForCurrentMedia)) {
                                 val currentAccel = PlaybackSettings.getExoAcceleration(this@PlayerActivityExo)
                                 if (!forceSwDecoderFallback && currentAccel.contains("HW")) {
                                     forceSwDecoderFallback = true
@@ -797,7 +873,8 @@ class PlayerActivityExo : ComponentActivity() {
                                 }
                             }
 
-                            val isRetryableError = when (error.errorCode) {
+                            val isTransientDecodeHiccup = isRuntimeDecodeError && hasRenderedFrameForCurrentMedia
+                            val isRetryableError = isTransientDecodeHiccup || when (error.errorCode) {
                                 androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                                 androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
                                 androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
@@ -812,7 +889,11 @@ class PlayerActivityExo : ComponentActivity() {
                             if (isRetryableError && autoRetryCount < MAX_AUTO_RETRIES) {
                                 autoRetryCount++
                                 val retryAttempt = autoRetryCount
-                                val delayMs = 1_500L * retryAttempt
+                                val delayMs = when (retryAttempt) {
+                                    1 -> 1_500L
+                                    2 -> 3_000L
+                                    else -> 5_000L
+                                }
                                 val retryChannelId = channelId
                                 autoRetryJob?.cancel()
                                 autoRetryJob = lifecycleScope.launch {
@@ -873,10 +954,12 @@ class PlayerActivityExo : ComponentActivity() {
     }
 
     private fun releasePlayer() {
+        uiHandler.removeCallbacks(stallWatchdogRunnable)
         channelLoadJob?.cancel()
         channelLoadJob = null
         autoRetryJob?.cancel()
         autoRetryJob = null
+        hasRenderedFrameForCurrentMedia = false
         if (isReleasingPlayer) return
         val player = exoPlayer ?: return
         isReleasingPlayer = true
@@ -942,8 +1025,10 @@ class PlayerActivityExo : ComponentActivity() {
     private fun switchChannel(channel: Channel) {
         if (channel.id == channelId) return
         try {
+            uiHandler.removeCallbacks(stallWatchdogRunnable)
             autoRetryJob?.cancel()
             autoRetryCount = 0
+            hasRenderedFrameForCurrentMedia = false
             channelId = channel.id
             currentChannelIndex =
                 ChannelRepository.getChannelsOrderedForActiveLiveTab(this, channelId).indexOfFirst { it.id == channelId }
