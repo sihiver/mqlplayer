@@ -126,7 +126,7 @@ dependencies {
     
     // VLC for Android - libVLC
     implementation(libs.org.videolan.android.libvlc.all)
-    
+
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.sihiver.mqltv.repository.AuthRepository
@@ -22,6 +23,12 @@ class MainActivity : FragmentActivity() {
         }
 
         setContentView(R.layout.activity_main)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleExitBackPressed()
+            }
+        })
 
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()
@@ -64,7 +71,7 @@ class MainActivity : FragmentActivity() {
     private var lastBackPressedAt = 0L
     private var exitToast: Toast? = null
 
-    override fun onBackPressed() {
+    private fun handleExitBackPressed() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastBackPressedAt < EXIT_BACK_INTERVAL_MS) {
             exitToast?.cancel()
