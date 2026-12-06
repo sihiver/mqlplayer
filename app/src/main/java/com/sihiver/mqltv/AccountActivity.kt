@@ -55,7 +55,7 @@ class AccountActivity : ComponentActivity() {
                 .setTitle("Keluar Akun")
                 .setMessage("Yakin ingin logout dari akun MQLTV?")
                 .setPositiveButton("Logout") { _, _ ->
-                    AuthRepository.logout(this)
+                    AuthRepository.logoutAndNotifyBackend(this)
                     ChannelRepository.clearAllChannels(this)
                     ChannelRepository.clearRecentlyWatchedAndFavorites(this)
                     ChannelRepository.clearPlaylistUrls(this)

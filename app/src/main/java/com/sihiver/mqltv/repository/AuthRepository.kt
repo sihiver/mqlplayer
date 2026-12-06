@@ -153,17 +153,62 @@ object AuthRepository {
         return prefs.getString(KEY_REFRESH_TOKEN, "")?.trim().orEmpty()
     }
 
+    private enum class BackendAuthError {
+        NONE,
+        SESSION_REVOKED,
+        ACCOUNT_BANNED,
+        REFRESH_INVALID,
+        INVALID_CREDENTIALS,
+    }
+
+    private fun classifyBackendAuthError(httpCode: Int, bodyStr: String?): BackendAuthError {
+        if (httpCode != 401 && httpCode != 403) return BackendAuthError.NONE
+        val trimmed = bodyStr?.trim().orEmpty()
+        if (!trimmed.startsWith("{")) return BackendAuthError.NONE
+        return try {
+            val json = JSONObject(trimmed)
+            val code = json.optString("code", "").trim().uppercase(Locale.US)
+            val err = json.optString("error", "").trim().lowercase(Locale.US)
+            when {
+                code == "SESSION_REVOKED" || err.contains("sesi telah diakhiri") || err.contains("sesi telah berakhir") ->
+                    BackendAuthError.SESSION_REVOKED
+                code == "ACCOUNT_BANNED" || err.contains("akun ini telah diblokir") ->
+                    BackendAuthError.ACCOUNT_BANNED
+                code == "INVALID_CREDENTIALS" || err.contains("email atau password salah") ->
+                    BackendAuthError.INVALID_CREDENTIALS
+                code == "REFRESH_INVALID" || err.contains("refresh token tidak valid") ->
+                    BackendAuthError.REFRESH_INVALID
+                else -> BackendAuthError.NONE
+            }
+        } catch (_: Exception) {
+            BackendAuthError.NONE
+        }
+    }
+
+    fun forceLogoutToLogin(context: Context) {
+        val appCtx = context.applicationContext
+        logout(appCtx)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val intent = android.content.Intent(appCtx, com.sihiver.mqltv.LoginActivity::class.java).apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
+            }
+            appCtx.startActivity(intent)
+        }
+    }
+
     /**
      * Attempts to silently refresh an expired JWT access token on HTTP 401 via:
      * 1) `POST /api/auth/refresh` using stored `refreshToken`
      * 2) Fallback `POST /api/auth/login` using stored credentials
-     * Returns true if a fresh valid access token was obtained (so the caller can retry its HTTP request
-     * instead of falsely kicking an active subscriber to ExpiredActivity).
+     * Returns true if a fresh valid access token was obtained.
+     * Never logs out on network/proxy/captive-portal errors; only logs out when backend
+     * explicitly returns SESSION_REVOKED, ACCOUNT_BANNED, or INVALID_CREDENTIALS.
      */
     suspend fun tryRefreshSessionToken(context: Context): Boolean = withContext(Dispatchers.IO) {
         if (!isLoggedIn(context)) return@withContext false
         val tokenBefore = getAppKey(context)
         tokenRefreshMutex.withLock {
+            if (!isLoggedIn(context)) return@withLock false
             val currentToken = getAppKey(context)
             if (currentToken.isNotBlank() && currentToken != tokenBefore) {
                 // Another coroutine already refreshed the token while we were waiting on the mutex
@@ -174,6 +219,8 @@ object AuthRepository {
             if (base.isBlank()) return@withLock false
 
             // 1. Try /api/auth/refresh first
+            var refreshError = BackendAuthError.NONE
+            var shouldFallbackToLogin = false
             val refreshTok = getRefreshToken(context)
             if (refreshTok.isNotBlank()) {
                 try {
@@ -188,8 +235,13 @@ object AuthRepository {
                     val payload = JSONObject().put("refreshToken", refreshTok).toString()
                     conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                     val code = conn.responseCode
-                    if (code in 200..299) {
-                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val body = try {
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    if (code in 200..299 && body.isNotBlank()) {
                         val json = JSONObject(body)
                         val newToken = json.optString("token", "").trim()
                         val newRefresh = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
@@ -203,16 +255,36 @@ object AuthRepository {
                             markNotExpiredServer(context)
                             return@withLock true
                         }
+                    } else {
+                        refreshError = classifyBackendAuthError(code, body)
+                        if (refreshError == BackendAuthError.SESSION_REVOKED || refreshError == BackendAuthError.ACCOUNT_BANNED) {
+                            android.util.Log.w("AuthRepository", "Session revoked/banned by backend ($refreshError). Logging out.")
+                            forceLogoutToLogin(context)
+                            return@withLock false
+                        }
+                        if (refreshError == BackendAuthError.REFRESH_INVALID) {
+                            shouldFallbackToLogin = true
+                        }
                     }
                 } catch (e: Exception) {
-                    android.util.Log.w("AuthRepository", "Silent /api/auth/refresh failed: ${e.message}")
+                    android.util.Log.w("AuthRepository", "Silent /api/auth/refresh failed (transient): ${e.message}")
                 }
+            } else {
+                shouldFallbackToLogin = true
             }
+
+            if (!shouldFallbackToLogin) return@withLock false
 
             // 2. Fallback: silent re-login using stored username + password
             val username = getUsername(context).trim()
             val password = getPassword(context).trim()
-            if (username.isBlank() || password.isBlank()) return@withLock false
+            if (username.isBlank() || password.isBlank()) {
+                if (refreshError == BackendAuthError.REFRESH_INVALID) {
+                    android.util.Log.e("AuthRepository", "Refresh token invalid and no stored password. Logging out.")
+                    forceLogoutToLogin(context)
+                }
+                return@withLock false
+            }
 
             try {
                 val conn = (URL("$base/api/auth/login").openConnection() as HttpURLConnection).apply {
@@ -229,8 +301,13 @@ object AuthRepository {
                     .toString()
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                 val code = conn.responseCode
-                if (code in 200..299) {
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val body = try {
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+                if (code in 200..299 && body.isNotBlank()) {
                     val json = JSONObject(body)
                     val newToken = json.optString("token", "").trim()
                     val newRefresh = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
@@ -249,9 +326,15 @@ object AuthRepository {
                         }
                         return@withLock !isExpired
                     }
+                } else {
+                    val loginError = classifyBackendAuthError(code, body)
+                    if (loginError == BackendAuthError.INVALID_CREDENTIALS || loginError == BackendAuthError.ACCOUNT_BANNED) {
+                        android.util.Log.e("AuthRepository", "Credentials rejected by backend ($loginError). Logging out.")
+                        forceLogoutToLogin(context)
+                    }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("AuthRepository", "Silent re-login fallback failed: ${e.message}")
+                android.util.Log.w("AuthRepository", "Silent re-login fallback failed (transient): ${e.message}")
             }
             false
         }
@@ -934,6 +1017,66 @@ object AuthRepository {
             putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
             putLong(KEY_LAST_PLAYLIST_SYNCED_AT, System.currentTimeMillis())
         }
+    }
+
+    /**
+     * Logs out locally AND notifies backend `POST /api/auth/logout` + offline presence asynchronously
+     * so refresh token on server is permanently revoked.
+     */
+    fun logoutAndNotifyBackend(context: Context) {
+        val appCtx = context.applicationContext
+        val baseUrl = getServerBaseUrl(appCtx).trim().removeSuffix("/")
+        val accessToken = getAppKey(appCtx).trim()
+        val refreshToken = getRefreshToken(appCtx).trim()
+
+        logout(appCtx)
+
+        if (baseUrl.isBlank() || (accessToken.isBlank() && refreshToken.isBlank())) return
+
+        Thread {
+            if (accessToken.isNotBlank()) {
+                try {
+                    val presencePayload = JSONObject()
+                        .put("appKey", accessToken)
+                        .put("status", "offline")
+                        .toString()
+                    val pConn = (URL("$baseUrl/public/presence").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Accept", "application/json")
+                        setRequestProperty("Authorization", "Bearer $accessToken")
+                    }
+                    pConn.outputStream.use { it.write(presencePayload.toByteArray(Charsets.UTF_8)) }
+                    pConn.responseCode
+                    pConn.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+
+            try {
+                val logoutPayload = JSONObject().apply {
+                    if (refreshToken.isNotBlank()) put("refreshToken", refreshToken)
+                }.toString()
+                val lConn = (URL("$baseUrl/api/auth/logout").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "application/json")
+                    if (accessToken.isNotBlank()) {
+                        setRequestProperty("Authorization", "Bearer $accessToken")
+                    }
+                }
+                lConn.outputStream.use { it.write(logoutPayload.toByteArray(Charsets.UTF_8)) }
+                lConn.responseCode
+                lConn.disconnect()
+            } catch (_: Exception) {
+            }
+        }.start()
     }
 
     /**

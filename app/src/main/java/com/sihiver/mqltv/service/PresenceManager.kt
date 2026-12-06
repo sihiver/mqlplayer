@@ -245,6 +245,22 @@ class PresenceManager(context: Context) {
             Log.d(TAG, "Presence sent successfully: status=$status, response=$response")
         } else {
             Log.w(TAG, "Failed to send presence: HTTP $responseCode, response=$response")
+            if (responseCode == 401 && status != "offline") {
+                val trimmed = response.trim()
+                val isRevokedOrBanned = trimmed.startsWith("{") && try {
+                    val json = JSONObject(trimmed)
+                    val code = json.optString("code", "").uppercase()
+                    code == "SESSION_REVOKED" || code == "ACCOUNT_BANNED"
+                } catch (_: Exception) {
+                    false
+                }
+                if (isRevokedOrBanned) {
+                    stopHeartbeat()
+                    com.sihiver.mqltv.repository.AuthRepository.forceLogoutToLogin(context)
+                } else {
+                    com.sihiver.mqltv.repository.AuthRepository.tryRefreshSessionToken(context)
+                }
+            }
         }
 
         connection.disconnect()
