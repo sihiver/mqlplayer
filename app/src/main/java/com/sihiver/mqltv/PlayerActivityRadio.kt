@@ -471,10 +471,8 @@ class PlayerActivityRadio : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (isFinishing && ::presenceManager.isInitialized) {
-            presenceManager.sendOfflinePresence()
-        } else if (::presenceManager.isInitialized) {
-            presenceManager.stopHeartbeat()
+        if (!isChangingConfigurations && ::presenceManager.isInitialized) {
+            presenceManager.onPlayerStopped(isFinishing)
         }
         releasePlayer()
     }

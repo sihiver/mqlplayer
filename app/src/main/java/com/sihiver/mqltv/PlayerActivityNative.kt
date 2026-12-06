@@ -753,6 +753,9 @@ class PlayerActivityNative : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations && ::presenceManager.isInitialized) {
+            presenceManager.onPlayerStopped(isFinishing)
+        }
         stopPlaybackOnly()
     }
 

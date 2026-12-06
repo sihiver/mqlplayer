@@ -407,6 +407,7 @@ class LiveTvFragment : Fragment() {
         super.onResume()
         restoreFocus()
         context?.applicationContext?.let {
+            com.sihiver.mqltv.service.PresenceManager.stopExternalPresenceIfActive(it)
             ChannelRepository.warmUpOrRevalidateAsync(it, force = false)
         }
     }

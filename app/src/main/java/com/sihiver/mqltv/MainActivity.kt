@@ -47,6 +47,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.sihiver.mqltv.service.PresenceManager.stopExternalPresenceIfActive(applicationContext)
         window.decorView.postDelayed({
             if (currentFocus == null) {
                 val frag = supportFragmentManager.findFragmentById(R.id.content_container) as? LiveTvFragment

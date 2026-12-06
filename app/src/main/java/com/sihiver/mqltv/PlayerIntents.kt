@@ -88,6 +88,11 @@ object PlayerIntents {
             } else if (resolved.url.isNotBlank()) {
                 val mxIntent = createMxPlayIntent(context, resolved)
                 if (mxIntent != null) {
+                    com.sihiver.mqltv.service.PresenceManager.startExternalPresence(
+                        context,
+                        resolved.name,
+                        resolved.url,
+                    )
                     context.startActivity(mxIntent)
                     onLaunched?.run()
                     return
