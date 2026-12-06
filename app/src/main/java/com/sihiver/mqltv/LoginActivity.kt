@@ -326,12 +326,25 @@ class LoginActivity : ComponentActivity() {
                 return@withContext LoginResult.Error("Response tidak valid: token kosong")
             }
 
+            val serverTimeRaw = json.optString("serverTime", "").trim()
+            if (serverTimeRaw.isNotBlank()) {
+                val serverMs = AuthRepository.parseExpiresAtMillis(serverTimeRaw)
+                if (serverMs > 0L) {
+                    TimeSync.updateServerTime(serverMs)
+                }
+            }
+
             val user = json.optJSONObject("user")
                 ?: return@withContext LoginResult.Error("Response tidak valid: user kosong")
 
-            val expiresAtRaw = user.optString("expiresAt", "").trim()
+            val expiresAtRaw = if (!user.isNull("expiresAt")) user.optString("expiresAt", "").trim() else ""
             val expiresAtMillis = AuthRepository.parseExpiresAtMillis(expiresAtRaw)
-            val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+            val isExpired = if (user.has("subscriptionActive") && !user.isNull("subscriptionActive")) {
+                !user.optBoolean("subscriptionActive", true) ||
+                        (expiresAtMillis > 0L && TimeSync.currentTimeMillis() >= expiresAtMillis)
+            } else {
+                expiresAtMillis > 0L && TimeSync.currentTimeMillis() >= expiresAtMillis
+            }
 
             val fullPlaylistUrl = "$usedBaseUrl/api/channels?limit=10000"
 

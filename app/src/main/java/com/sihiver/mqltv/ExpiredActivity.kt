@@ -9,25 +9,33 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
 import com.sihiver.mqltv.repository.AuthRepository
+import com.sihiver.mqltv.repository.ChannelRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 class ExpiredActivity : ComponentActivity() {
 
+    companion object {
+        private const val STATUS_POLL_INTERVAL_MS = 10_000L
+    }
+
     private val clockHandler = Handler(Looper.getMainLooper())
     private var clockView: TextView? = null
     private var mediaPlayer: MediaPlayer? = null
+    private var pollJob: Job? = null
 
     private val clockTick = object : Runnable {
         override fun run() {
             clockView?.let {
-                val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(TimeSync.getDate())
                 it.text = time
             }
             clockHandler.postDelayed(this, 1000)
@@ -38,7 +46,6 @@ class ExpiredActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_expired)
 
-        // If user is not logged in, go back to login.
         if (!AuthRepository.isLoggedIn(this)) {
             val i = Intent(this, LoginActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -48,9 +55,18 @@ class ExpiredActivity : ComponentActivity() {
             return
         }
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // Tombol back di remote TV → kembali ke layar sebelumnya tanpa logout.
+                lifecycleScope.launch {
+                    AuthRepository.refreshAccountStatusNow(applicationContext)
+                }
+                finish()
+            }
+        })
+
         clockView = findViewById(R.id.expired_clock)
 
-        // Aktifkan marquee (harus selected = true agar berjalan)
         val marquee = findViewById<TextView>(R.id.expired_marquee)
         marquee?.isSelected = true
 
@@ -69,53 +85,60 @@ class ExpiredActivity : ComponentActivity() {
 
         val btn = findViewById<Button>(R.id.expired_btn_refresh)
         btn?.setOnClickListener {
-            AuthRepository.logout(this@ExpiredActivity)
-            val i = Intent(this@ExpiredActivity, LoginActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            // Kembali ke daftar channel tanpa melakukan logout!
+            // Sekaligus cek status terbaru di latar belakang bila admin baru saja memperpanjang.
+            lifecycleScope.launch {
+                AuthRepository.refreshAccountStatusNow(applicationContext)
             }
-            startActivity(i)
             finish()
         }
 
-        // TV-friendly focus
         btn?.requestFocus()
     }
 
     override fun onResume() {
         super.onResume()
 
-        // Jika admin sudah perpanjang, refresh status dan tutup layar expired.
+        // Polling otomatis segera & tiap 10 detik: begitu admin memperpanjang langganan,
+        // layar Expired langsung menutup otomatis & me-refresh daftar channel paket baru.
+        pollJob?.cancel()
         if (AuthRepository.isLoggedIn(this)) {
-            android.util.Log.d("ExpiredActivity", "onResume: refreshing account status")
-            lifecycleScope.launch {
-                val expired = AuthRepository.probeExpiredFromPlaylistUrl(this@ExpiredActivity) ||
-                        AuthRepository.probeExpiredFromLoginIfNeeded(this@ExpiredActivity, minIntervalMs = 0L)
-                android.util.Log.d("ExpiredActivity", "onResume: refresh done. still expired=$expired")
-                if (!expired) {
-                    android.util.Log.d("ExpiredActivity", "onResume: finishing because subscription is active")
-                    finish()
+            pollJob = lifecycleScope.launch {
+                while (isActive) {
+                    if (!AuthRepository.isLoggedIn(this@ExpiredActivity)) {
+                        finish()
+                        return@launch
+                    }
+                    val stillExpired = AuthRepository.refreshAccountStatusNow(this@ExpiredActivity)
+                    android.util.Log.d("ExpiredActivity", "Status poll done. still expired=$stillExpired")
+                    if (!stillExpired) {
+                        android.util.Log.d("ExpiredActivity", "Subscription renewed! Closing ExpiredActivity.")
+                        ChannelRepository.warmUpOrRevalidateAsync(applicationContext, force = true)
+                        finish()
+                        return@launch
+                    }
+                    delay(STATUS_POLL_INTERVAL_MS)
                 }
             }
         }
 
-        // Mulai jam saat layar aktif kembali
         clockHandler.removeCallbacks(clockTick)
         clockHandler.post(clockTick)
-
-        // Mulai backsound
         startBacksound()
     }
 
     override fun onPause() {
         super.onPause()
-        // Hentikan jam saat layar tidak terlihat (hemat CPU)
+        pollJob?.cancel()
+        pollJob = null
         clockHandler.removeCallbacks(clockTick)
-        // Pause backsound saat layar tidak aktif
         stopBacksound()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        pollJob?.cancel()
+        clockHandler.removeCallbacksAndMessages(null)
         releaseBacksound()
     }
 
@@ -125,15 +148,14 @@ class ExpiredActivity : ComponentActivity() {
             return
         }
         val resId = resources.getIdentifier("expired_bg", "raw", packageName)
-        if (resId == 0) return // File tidak ada — lewati saja
+        if (resId == 0) return
         try {
             mediaPlayer = MediaPlayer.create(this, resId).apply {
                 isLooping = true
-                setVolume(0.6f, 0.6f) // Volume 60% kiri & kanan
+                setVolume(0.6f, 0.6f)
                 start()
             }
-        } catch (ignored: Exception) {
-            // Jika terjadi error, abaikan saja — layar tetap tampil
+        } catch (_: Exception) {
         }
     }
 
@@ -142,13 +164,8 @@ class ExpiredActivity : ComponentActivity() {
             if (mediaPlayer?.isPlaying == true) {
                 mediaPlayer?.pause()
             }
-        } catch (ignored: Exception) {}
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                // Tombol back di remote TV → kembali ke layar sebelumnya.
-                finish()
-            }
-        })
+        } catch (_: Exception) {
+        }
     }
 
     private fun releaseBacksound() {
@@ -158,7 +175,7 @@ class ExpiredActivity : ComponentActivity() {
                 it.release()
                 mediaPlayer = null
             }
-        } catch (ignored: Exception) {}
+        } catch (_: Exception) {
+        }
     }
-
 }

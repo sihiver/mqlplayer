@@ -260,6 +260,26 @@ class PresenceManager(context: Context) {
                 } else {
                     com.sihiver.mqltv.repository.AuthRepository.tryRefreshSessionToken(context)
                 }
+            } else if (responseCode == 403 && status != "offline") {
+                val trimmed = response.trim()
+                val isSubExpired = trimmed.startsWith("{") && try {
+                    val json = JSONObject(trimmed)
+                    val code = json.optString("code", "").uppercase()
+                    val err = json.optString("error", "").lowercase()
+                    code == "SUBSCRIPTION_EXPIRED" || err.contains("subscription tidak aktif")
+                } catch (_: Exception) {
+                    false
+                }
+                if (isSubExpired) {
+                    stopHeartbeat()
+                    com.sihiver.mqltv.repository.AuthRepository.markExpiredServer(context)
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        val intent = android.content.Intent(context, com.sihiver.mqltv.ExpiredActivity::class.java).apply {
+                            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        context.startActivity(intent)
+                    }
+                }
             }
         }
 

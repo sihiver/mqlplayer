@@ -185,6 +185,42 @@ object AuthRepository {
         }
     }
 
+    private fun syncServerClockFromResponse(conn: HttpURLConnection?, json: JSONObject?) {
+        try {
+            val serverTimeIso = json?.optString("serverTime", "")?.trim().orEmpty()
+            if (serverTimeIso.isNotBlank()) {
+                val ms = parseExpiresAtMillis(serverTimeIso)
+                if (ms > 0L) {
+                    com.sihiver.mqltv.TimeSync.updateServerTime(ms)
+                    return
+                }
+            }
+            val dateHdr = conn?.getHeaderField("Date")?.trim().orEmpty()
+            if (dateHdr.isNotBlank()) {
+                val rfc1123 = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("GMT")
+                }
+                val parsed = rfc1123.parse(dateHdr)
+                if (parsed != null && parsed.time > 0L) {
+                    com.sihiver.mqltv.TimeSync.updateServerTime(parsed.time)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun computeIsExpired(userOrRoot: JSONObject?, expiresAtMillis: Long): Boolean {
+        if (userOrRoot != null && userOrRoot.has("subscriptionActive") && !userOrRoot.isNull("subscriptionActive")) {
+            val subActive = userOrRoot.optBoolean("subscriptionActive", true)
+            if (!subActive) return true
+            if (expiresAtMillis > 0L) {
+                return com.sihiver.mqltv.TimeSync.currentTimeMillis() >= expiresAtMillis
+            }
+            return false
+        }
+        return expiresAtMillis > 0L && com.sihiver.mqltv.TimeSync.currentTimeMillis() >= expiresAtMillis
+    }
+
     fun forceLogoutToLogin(context: Context) {
         val appCtx = context.applicationContext
         logout(appCtx)
@@ -243,16 +279,28 @@ object AuthRepository {
                     }
                     if (code in 200..299 && body.isNotBlank()) {
                         val json = JSONObject(body)
+                        syncServerClockFromResponse(conn, json)
                         val newToken = json.optString("token", "").trim()
                         val newRefresh = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
                         if (newToken.isNotBlank()) {
+                            val hasSubActive = json.has("subscriptionActive") && !json.isNull("subscriptionActive")
+                            val expRaw = if (json.has("expiresAt") && !json.isNull("expiresAt")) json.optString("expiresAt", "").trim() else null
+                            val expMs = if (!expRaw.isNullOrBlank()) parseExpiresAtMillis(expRaw) else 0L
                             context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE).edit {
                                 putString(KEY_APP_KEY, newToken)
                                 if (newRefresh.isNotBlank()) {
                                     putString(KEY_REFRESH_TOKEN, newRefresh)
                                 }
+                                if (expRaw != null) {
+                                    putString(KEY_EXPIRES_AT_RAW, expRaw)
+                                    putLong(KEY_EXPIRES_AT_MILLIS, expMs)
+                                }
+                                if (hasSubActive) {
+                                    val expiredNow = computeIsExpired(json, expMs)
+                                    putBoolean(KEY_IS_EXPIRED_SERVER, expiredNow)
+                                    putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+                                }
                             }
-                            markNotExpiredServer(context)
                             return@withLock true
                         }
                     } else {
@@ -309,18 +357,19 @@ object AuthRepository {
                 }
                 if (code in 200..299 && body.isNotBlank()) {
                     val json = JSONObject(body)
+                    syncServerClockFromResponse(conn, json)
                     val newToken = json.optString("token", "").trim()
                     val newRefresh = json.optString("refreshToken", json.optString("refresh_token", "")).trim()
                     val user = json.optJSONObject("user")
-                    val expiresAtRaw = user?.optString("expiresAt", "")?.trim().orEmpty()
+                    val expiresAtRaw = if (user != null && !user.isNull("expiresAt")) user.optString("expiresAt", "").trim() else ""
                     val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
-                    val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+                    val isExpired = computeIsExpired(user, expiresAtMillis)
                     if (newToken.isNotBlank()) {
                         context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE).edit {
                             putString(KEY_APP_KEY, newToken)
                             if (newRefresh.isNotBlank()) putString(KEY_REFRESH_TOKEN, newRefresh)
-                            if (expiresAtRaw.isNotBlank()) putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
-                            if (expiresAtMillis > 0L) putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
+                            putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
+                            putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
                             putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
                             putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
                         }
@@ -392,11 +441,12 @@ object AuthRepository {
             }
         }
 
-        val expired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+        val nowMs = com.sihiver.mqltv.TimeSync.currentTimeMillis()
+        val expired = expiresAtMillis > 0L && nowMs >= expiresAtMillis
         if (expired) {
             android.util.Log.d(
                 "AuthRepository",
-                "Expired by time: now=${System.currentTimeMillis()} >= expiresAtMillis=$expiresAtMillis"
+                "Expired by time: syncedNow=$nowMs >= expiresAtMillis=$expiresAtMillis"
             )
         }
         return expired
@@ -418,9 +468,47 @@ object AuthRepository {
         }
     }
 
+    /**
+     * Mengecek status langganan terbaru dari `/api/auth/me` (dengan auto-refresh token bila 401).
+     * Mengembalikan `true` bila akun masih expired, `false` bila aktif.
+     * Jika jaringan gagal sementara, mengembalikan status lokal [isExpiredNow] agar layar Expired
+     * tidak tertutup salah saat WiFi putus.
+     */
+    suspend fun refreshAccountStatusNow(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!isLoggedIn(context)) return@withContext false
+        val wasExpired = isExpiredNow(context)
+
+        var currentKey = getAppKey(context)
+        if (currentKey.isNotBlank()) {
+            var byStatus = probeExpiredFromPublicStatus(context, currentKey)
+            if (byStatus == null && isLoggedIn(context)) {
+                // Mungkin access token 401: coba refresh lalu ulangi /api/auth/me sekali
+                val refreshed = tryRefreshSessionToken(context)
+                val nextKey = getAppKey(context)
+                if (refreshed && nextKey.isNotBlank()) {
+                    byStatus = probeExpiredFromPublicStatus(context, nextKey)
+                }
+            }
+            if (byStatus != null) {
+                if (wasExpired && !byStatus) {
+                    ChannelRepository.warmUpOrRevalidateAsync(context.applicationContext, force = true)
+                }
+                return@withContext byStatus
+            }
+        }
+
+        isExpiredNow(context)
+    }
+
     suspend fun probeExpiredFromPlaylistUrl(context: Context): Boolean {
         val playlistUrl = getResolvedPlaylistUrl(context)
         if (playlistUrl.isBlank()) return false
+
+        // Endpoint REST `/api/channels` selalu mengembalikan 200 OK (katalog channel tetap tampil meski expired),
+        // sehingga tidak boleh dipakai untuk mereset flag expired; gunakan `/api/auth/me` sebagai gantinya.
+        if (playlistUrl.contains("/api/channels")) {
+            return refreshAccountStatusNow(context)
+        }
 
         return withContext(Dispatchers.IO) {
             try {
@@ -497,7 +585,15 @@ object AuthRepository {
         // Prefer status endpoint if possible (no password needed)
         val appKey = getAppKey(context)
         if (appKey.isNotBlank()) {
-            val byStatus = probeExpiredFromPublicStatus(context, appKey)
+            var byStatus = probeExpiredFromPublicStatus(context, appKey)
+            if (byStatus == null && isLoggedIn(context)) {
+                if (tryRefreshSessionToken(context)) {
+                    val refreshedKey = getAppKey(context)
+                    if (refreshedKey.isNotBlank()) {
+                        byStatus = probeExpiredFromPublicStatus(context, refreshedKey)
+                    }
+                }
+            }
             if (byStatus != null) return@withContext byStatus
         }
 
@@ -553,13 +649,22 @@ object AuthRepository {
 
                 if (status !in 200..299) {
                     if (status == 401) {
-                        // JWT expired: let caller fall back to silent refresh/login instead of marking subscription expired
+                        val authErr = classifyBackendAuthError(status, body)
+                        if (authErr == BackendAuthError.SESSION_REVOKED || authErr == BackendAuthError.ACCOUNT_BANNED) {
+                            forceLogoutToLogin(context)
+                            return false
+                        }
+                        // JWT expired: let caller refresh token and retry /api/auth/me
                         return null
                     }
                     if (status == 403) {
-                        android.util.Log.w("AuthRepository", "Status probe HTTP 403 — sesi ditandai expired.")
-                        markExpiredServer(context)
-                        return true
+                        val trimmed = body.trim()
+                        if (trimmed.startsWith("{") && trimmed.lowercase(Locale.US).contains("subscription tidak aktif")) {
+                            android.util.Log.w("AuthRepository", "Status probe HTTP 403 (subscription inactive).")
+                            markExpiredServer(context)
+                            return true
+                        }
+                        return null
                     }
                     android.util.Log.d("AuthRepository", "Status probe HTTP $status — lewati.")
                     return null
@@ -570,17 +675,24 @@ object AuthRepository {
                 } catch (_: Exception) {
                     JSONObject()
                 }
+                syncServerClockFromResponse(connection, json)
 
-                val expiresAtRaw = json.optString("expiresAt", "").trim().orEmpty()
+                val expiresAtRaw = if (!json.isNull("expiresAt")) json.optString("expiresAt", "").trim() else ""
                 val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
-                val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+                val isExpired = computeIsExpired(json, expiresAtMillis)
 
                 val prefs = context.getSharedPreferences(PREFS_AUTH, Context.MODE_PRIVATE)
+                val oldExpires = prefs.getString(KEY_EXPIRES_AT_RAW, "")?.trim().orEmpty()
+                val oldExpiredFlag = prefs.getBoolean(KEY_IS_EXPIRED_SERVER, false)
                 prefs.edit {
                     putString(KEY_EXPIRES_AT_RAW, expiresAtRaw)
                     putLong(KEY_EXPIRES_AT_MILLIS, expiresAtMillis)
                     putBoolean(KEY_IS_EXPIRED_SERVER, isExpired)
                     putLong(KEY_LAST_STATUS_CHECKED_AT, System.currentTimeMillis())
+                }
+
+                if ((oldExpiredFlag != isExpired || oldExpires != expiresAtRaw) && !isExpired) {
+                    ChannelRepository.warmUpOrRevalidateAsync(context.applicationContext, force = true)
                 }
 
                 if (isExpired) {
@@ -679,10 +791,11 @@ object AuthRepository {
                 return false
             }
 
+            syncServerClockFromResponse(connection, json)
             val user = json.optJSONObject("user")
-            val expiresAtRaw = user?.optString("expiresAt", "")?.trim().orEmpty()
+            val expiresAtRaw = if (user != null && !user.isNull("expiresAt")) user.optString("expiresAt", "").trim() else ""
             val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
-            val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+            val isExpired = computeIsExpired(user, expiresAtMillis)
 
             val token = json.optString("token", "").trim()
             if (token.isNotBlank()) {
@@ -938,9 +1051,9 @@ object AuthRepository {
             return@withContext false
         }
 
-        val expiresAtRaw = user.optString("expiresAt", "").trim()
+        val expiresAtRaw = if (!user.isNull("expiresAt")) user.optString("expiresAt", "").trim() else ""
         val expiresAtMillis = parseExpiresAtMillis(expiresAtRaw)
-        val isExpired = expiresAtMillis > 0L && System.currentTimeMillis() >= expiresAtMillis
+        val isExpired = computeIsExpired(user, expiresAtMillis)
 
         val fullPlaylistUrl = "$usedBase/api/channels?limit=10000"
 
